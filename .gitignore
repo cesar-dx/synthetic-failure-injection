@@ -1,0 +1,26 @@
+# Environment
+.env
+
+# Data — share via S3, not git
+data/raw/
+data/trajectories/
+data/processed/
+
+# BFCL evaluator outputs
+result/
+score/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+
+# macOS
+.DS_Store
+
+# Jupyter
+.ipynb_checkpoints/
