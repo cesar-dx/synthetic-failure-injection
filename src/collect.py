@@ -58,27 +58,18 @@ BATCH_POLL_INTERVAL = 60  # seconds between job status checks
 # ---------------------------------------------------------------------------
 
 def download_test_cases() -> None:
-    """Download BFCL-V3 multi-turn test cases from HuggingFace (test cases only)."""
-    from datasets import load_dataset as hf_load  # type: ignore
+    """Download BFCL-V3 multi-turn base test cases directly from HuggingFace."""
+    import urllib.request
 
     DATA_RAW.mkdir(parents=True, exist_ok=True)
-    print("Downloading BFCL-V3 multi-turn test cases from HuggingFace...")
-    ds = hf_load(
-        "gorilla-llm/Berkeley-Function-Calling-Leaderboard",
-        split="train",
-        trust_remote_code=True,
+    url = (
+        "https://huggingface.co/datasets/gorilla-llm/"
+        "Berkeley-Function-Calling-Leaderboard/resolve/main/BFCL_v3_multi_turn_base.json"
     )
-    multi_turn = [r for r in ds if "multi_turn_base" in r.get("id", "")]
-    if not multi_turn:
-        # Fallback: keep all records if filter returns nothing (schema may differ)
-        print("  Note: ID filter returned 0 records; saving full dataset.")
-        multi_turn = list(ds)
-
-    with open(TEST_CASE_FILE, "w") as f:
-        for record in multi_turn:
-            f.write(json.dumps(dict(record)) + "\n")
-
-    print(f"  Saved {len(multi_turn)} test cases to {TEST_CASE_FILE}")
+    print(f"Downloading BFCL_v3_multi_turn_base.json from HuggingFace...")
+    urllib.request.urlretrieve(url, TEST_CASE_FILE)
+    count = sum(1 for line in open(TEST_CASE_FILE) if line.strip())
+    print(f"  Saved {count} test cases to {TEST_CASE_FILE}")
 
 
 def load_test_cases(limit: int | None = None) -> list[dict]:
@@ -180,13 +171,16 @@ def collect(role: str, limit: int | None, temperature: float = 0.0) -> None:
 
         for turn_group in tc.get("question", []):
             for msg in turn_group:
-                messages.append({"role": msg["role"], "content": msg["content"]})
+                content = msg["content"]
+                if isinstance(content, str):
+                    content = [{"text": content}]
+                messages.append({"role": msg["role"], "content": content})
 
             # Only call model on turns that end with a user message
             if messages and messages[-1]["role"] == "user":
                 raw = invoke_bedrock(client, model_id, messages, system_prompt, temperature)
                 all_turns_raw.append(raw)
-                messages.append({"role": "assistant", "content": raw})
+                messages.append({"role": "assistant", "content": [{"text": raw}]})
 
         record = {
             "id": tc_id,
