@@ -46,7 +46,7 @@ ERROR_TYPES: list[str] = [
     "constraint_violation",
 ]
 
-INJECTION_MODELS:     list[str] = ["gpt_5_4_pro", "sonnet_4_6", "opus_4_6"]
+INJECTION_MODELS:     list[str] = ["gpt_5_4", "sonnet_4_6", "opus_4_6"]
 INJECTION_STRATEGIES: list[str] = ["zero_shot", "few_shot", "cot"]
 
 

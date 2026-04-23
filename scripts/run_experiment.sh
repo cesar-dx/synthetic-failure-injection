@@ -74,7 +74,7 @@ echo "=== Step 6: Validate dataset schema ==="
 # ---------------------------------------------------------------------------
 echo ""
 echo "=== Step 7: Inject synthetic failures — all 9 model/strategy combos ==="
-echo "    Models:     gpt_5_4_pro, sonnet_4_6, opus_4_6"
+echo "    Models:     gpt_5_4, sonnet_4_6, opus_4_6"
 echo "    Strategies: zero_shot, few_shot, cot"
 "$PY" src/inject.py --strategy all --model all $LIMIT_FLAG
 

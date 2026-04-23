@@ -39,7 +39,7 @@ TRAJ_SUCCESSFUL   = ROOT / "data" / "trajectories" / "successful"
 PROCESSED         = ROOT / "data" / "processed"
 JUDGE_SCORES_OUT  = PROCESSED / "judge_scores.json"
 
-JUDGE_MODEL = "gpt_5_4_pro"
+JUDGE_MODEL = "gpt_5_4"
 
 ERROR_TYPES = [
     "wrong_parameter_value",
