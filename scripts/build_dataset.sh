@@ -18,23 +18,23 @@ fi
 
 echo ""
 echo "=== Step 1: Install dependencies ==="
-pip install -q -r requirements.txt
+python3 -m pip install -q -r requirements.txt
 
 echo ""
 echo "=== Step 2: Download BFCL-V3 test cases ==="
 if [[ -f "data/raw/BFCL_v3_multi_turn_base.json" ]]; then
     echo "  Already downloaded, skipping."
 else
-    python src/collect.py --download-only
+    python3 src/collect.py --download-only
 fi
 
 echo ""
 echo "=== Step 3: Collect successful trajectories (strong model) ==="
-python src/collect.py --role strong $LIMIT_FLAG
+python3 src/collect.py --role strong $LIMIT_FLAG
 
 echo ""
 echo "=== Step 4: Collect organic failures (weak model) ==="
-python src/collect.py --role weak $LIMIT_FLAG
+python3 src/collect.py --role weak $LIMIT_FLAG
 
 echo ""
 echo "=== Step 5: Run BFCL evaluator + build canonical dataset ==="
@@ -42,11 +42,11 @@ DRY_FLAG=""
 if [[ $DRY_RUN -eq 1 ]]; then
     DRY_FLAG="--dry-run"
 fi
-python src/evaluate.py $DRY_FLAG
+python3 src/evaluate.py $DRY_FLAG
 
 echo ""
 echo "=== Step 6: Validate final dataset ==="
-python src/schema.py --validate data/processed/dataset.jsonl
+python3 src/schema.py --validate data/processed/dataset.jsonl
 
 echo ""
 echo "=== Done ==="
