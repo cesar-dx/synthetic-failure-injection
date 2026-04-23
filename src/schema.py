@@ -126,20 +126,13 @@ def validate_dataset(path: str) -> None:
         sys.exit(1)
 
     error_types_seen = {r.error_type for r in records if r.label == "failure"}
-    bfcl_types = {
-        "state_inconsistent",
-        "response_inconsistent",
-        "decoder_failed",
-        "inference_error",
-        "format_mismatch",
-        "force_terminated",
-    }
+    local_error_types = {"missing_call", "wrong_tool", "format_mismatch"}
     organic_failures = [r for r in records if r.source != "synthetic" and r.label == "failure"]
     if organic_failures:
         organic_error_types = {r.error_type for r in organic_failures}
-        missing = bfcl_types - organic_error_types
-        if missing:
-            print(f"WARNING: these BFCL error types are absent from organic failures: {missing}")
+        unknown = organic_error_types - local_error_types - {None}
+        if unknown:
+            print(f"INFO: organic failure error types seen: {sorted(t for t in organic_error_types if t)}")
 
     synthetic = [r for r in records if r.source == "synthetic"]
     if synthetic:

@@ -1,5 +1,4 @@
 anthropic>=0.40.0
-bfcl-eval>=0.0.1
 datasets>=2.18.0
 pydantic>=2.6.0
 requests>=2.31.0

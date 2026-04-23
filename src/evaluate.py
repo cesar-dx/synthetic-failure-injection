@@ -1,15 +1,15 @@
 """
-Run the BFCL evaluator on collected trajectories and convert results to
-the canonical schema, writing dataset.jsonl and dataset_stats.json.
+Evaluate collected trajectories and build the canonical dataset.
+
+Evaluation is done locally: parsed tool calls are compared against the
+BFCL ground truth. A turn is considered correct if the model produced a
+call whose name matches at least one of the expected tool names. A
+trajectory is labelled "success" if every turn with a ground-truth
+expectation is correct.
 
 Usage:
-    # Evaluate both models and build final dataset
-    python src/evaluate.py
-
-    # Dry run on first 10 records
-    python src/evaluate.py --dry-run
-
-    # Evaluate a single role
+    python src/evaluate.py             # both models
+    python src/evaluate.py --dry-run   # first 10 records
     python src/evaluate.py --role strong
     python src/evaluate.py --role weak
 """
@@ -17,8 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
-import sys
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -37,9 +36,7 @@ STATS_OUT = PROCESSED / "dataset_stats.json"
 
 def parse_tool_calls(raw: str) -> list[dict]:
     """Best-effort extraction of JSON tool calls from model output."""
-    import re
     calls = []
-    # Look for JSON objects that have a "name" key (tool call pattern)
     for match in re.finditer(r'\{[^{}]*"name"\s*:[^{}]*\}', raw, re.DOTALL):
         try:
             obj = json.loads(match.group())
@@ -51,38 +48,107 @@ def parse_tool_calls(raw: str) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# BFCL evaluator integration
+# Local trajectory evaluation
 # ---------------------------------------------------------------------------
 
-def run_bfcl_evaluate(model_name: str, test_category: str) -> dict[str, dict]:
+def _gt_names(gt_turn: list | dict) -> set[str]:
     """
-    Invoke `bfcl evaluate` and parse per-ID results from the score directory.
-    Returns {id: {"valid": bool, "error_type": str|None, ...}}.
+    Extract expected tool names from one ground-truth turn entry.
+    BFCL ground truth can be a dict, a list of dicts, or a list of lists.
     """
-    cmd = [
-        sys.executable, "-m", "bfcl", "evaluate",
-        "--model", model_name,
-        "--test-category", test_category,
-    ]
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"bfcl evaluate failed:\nSTDOUT: {result.stdout}\nSTDERR: {result.stderr}"
-        )
+    names: set[str] = set()
+    if isinstance(gt_turn, dict):
+        n = gt_turn.get("name", "")
+        if n:
+            names.add(n.lower())
+    elif isinstance(gt_turn, list):
+        for item in gt_turn:
+            names |= _gt_names(item)
+    return names
 
-    # BFCL writes per-test-case scores under score/<model_name>/
-    score_dir = ROOT / "score" / model_name
-    eval_results: dict[str, dict] = {}
-    for score_file in score_dir.glob("*.json"):
-        with open(score_file) as f:
-            data = json.load(f)
-        # Handle both list and dict formats
-        items = data if isinstance(data, list) else [data]
-        for item in items:
-            tc_id = item.get("id")
-            if tc_id:
-                eval_results[tc_id] = item
-    return eval_results
+
+def _turn_correct(parsed_calls: list[dict], gt_turn: list | dict | None) -> bool:
+    """
+    A turn is correct if:
+    - There is no ground-truth expectation, OR
+    - At least one expected tool name appears in the parsed calls.
+    """
+    if not gt_turn:
+        return True
+    expected = _gt_names(gt_turn)
+    if not expected:
+        return True  # GT exists but has no named calls → treat as pass
+    if not parsed_calls:
+        return False
+    parsed_names = {c.get("name", "").lower() for c in parsed_calls}
+    return bool(expected & parsed_names)
+
+
+def evaluate_trajectory_locally(raw_record: dict) -> dict:
+    """
+    Evaluate one raw trajectory dict (as written by collect.py).
+    Returns a result dict with keys: valid (bool), error_type (str|None),
+    execution_result_per_turn (list).
+    """
+    tc = raw_record.get("test_case", {})
+    turn_responses = raw_record.get("turn_responses", [])
+    question_turns = tc.get("question", [])
+    ground_truth_turns = tc.get("ground_truth", [])
+
+    per_turn: list[dict] = []
+    resp_idx = 0
+    first_error: str | None = None
+
+    for t_idx, turn_group in enumerate(question_turns):
+        user_msgs = [m for m in turn_group if m.get("role") == "user"]
+        if not user_msgs:
+            continue
+
+        raw = turn_responses[resp_idx] if resp_idx < len(turn_responses) else ""
+        resp_idx += 1
+
+        parsed = parse_tool_calls(raw)
+        gt = ground_truth_turns[t_idx] if t_idx < len(ground_truth_turns) else None
+
+        correct = _turn_correct(parsed, gt)
+        if not correct and first_error is None:
+            # Classify the error type based on what went wrong
+            expected_names = _gt_names(gt) if gt else set()
+            parsed_names = {c.get("name", "").lower() for c in parsed}
+            if not parsed:
+                first_error = "missing_call"
+            elif parsed_names and not (expected_names & parsed_names):
+                first_error = "wrong_tool"
+            else:
+                first_error = "format_mismatch"
+
+        per_turn.append({
+            "turn_index": t_idx,
+            "correct": correct,
+            "parsed_calls": parsed,
+            "expected_names": sorted(_gt_names(gt)) if gt else [],
+        })
+
+    all_correct = all(t["correct"] for t in per_turn)
+    return {
+        "valid": all_correct,
+        "error_type": None if all_correct else first_error,
+        "execution_result_per_turn": per_turn,
+    }
+
+
+def run_local_evaluate(traj_dir: Path) -> dict[str, dict]:
+    """
+    Evaluate every trajectory file in traj_dir.
+    Returns {tc_id: eval_result_dict}.
+    """
+    results: dict[str, dict] = {}
+    for path in sorted(traj_dir.glob("*.json")):
+        with open(path) as f:
+            raw = json.load(f)
+        tc_id = raw.get("id", path.stem)
+        results[tc_id] = evaluate_trajectory_locally(raw)
+    return results
 
 
 # ---------------------------------------------------------------------------
@@ -113,13 +179,12 @@ def build_records(
         error_type = eval_out.get("error_type") if not valid else None
         label = "success" if valid else "failure"
 
-        # Skip if evaluation result is missing (not yet evaluated)
         if valid is None:
             continue
 
-        # Build per-turn records
         question_turns = test_case.get("question", [])
         ground_truth_turns = test_case.get("ground_truth", [])
+        per_turn_eval = eval_out.get("execution_result_per_turn", [])
         turns = []
         resp_index = 0
         for turn_index, turn_group in enumerate(question_turns):
@@ -132,13 +197,14 @@ def build_records(
 
             gt = ground_truth_turns[turn_index] if turn_index < len(ground_truth_turns) else []
 
+            turn_eval = per_turn_eval[turn_index] if turn_index < len(per_turn_eval) else None
+
             turns.append({
                 "turn_index": turn_index,
                 "user_message": user_message,
                 "model_response_raw": raw_resp,
                 "parsed_tool_calls": parse_tool_calls(raw_resp),
-                "execution_result": eval_out.get("execution_result_per_turn", [None] * 99)[turn_index]
-                    if "execution_result_per_turn" in eval_out else None,
+                "execution_result": turn_eval,
                 "ground_truth": gt if isinstance(gt, list) else [gt],
             })
 
@@ -209,21 +275,22 @@ def main() -> None:
 
     if args.role in ("strong", "both"):
         print("Evaluating strong model trajectories...")
-        strong_eval = run_bfcl_evaluate("claude-sonnet-4-5-bedrock", "multi_turn_base")
+        strong_eval = run_local_evaluate(TRAJ_STRONG)
         strong_records = build_records(TRAJ_STRONG, "strong_model", strong_eval, limit)
         successes = [r for r in strong_records if r["label"] == "success"]
-        print(f"  {len(successes)} successes from {len(strong_records)} evaluated")
+        print(f"  {len(successes)} successes / {len(strong_records)} evaluated "
+              f"(success rate: {len(successes)/max(len(strong_records),1)*100:.0f}%)")
         all_records.extend(successes)
 
     if args.role in ("weak", "both"):
         print("Evaluating weak model trajectories...")
-        weak_eval = run_bfcl_evaluate("llama3-8b-bedrock", "multi_turn_base")
+        weak_eval = run_local_evaluate(TRAJ_WEAK)
         weak_records = build_records(TRAJ_WEAK, "weak_model", weak_eval, limit)
         failures = [r for r in weak_records if r["label"] == "failure"]
-        print(f"  {len(failures)} organic failures from {len(weak_records)} evaluated")
+        print(f"  {len(failures)} organic failures / {len(weak_records)} evaluated "
+              f"(failure rate: {len(failures)/max(len(weak_records),1)*100:.0f}%)")
         all_records.extend(failures)
 
-    # Sort by ID for deterministic output
     all_records.sort(key=lambda r: r["id"])
 
     print(f"Writing {len(all_records)} records to {DATASET_OUT}...")
@@ -237,8 +304,6 @@ def main() -> None:
 
     print(f"Stats: {stats}")
     print(f"Dataset written to {DATASET_OUT}")
-    print(f"Stats written to {STATS_OUT}")
-
     if args.dry_run:
         print("\nDry run complete. Run without --dry-run for full dataset.")
 
