@@ -41,11 +41,8 @@ The **ripple effect** — modifying an intermediate step can cause downstream in
 
 ```bash
 pip install -r requirements.txt
-cp .env.example .env   # fill in AWS credentials and model IDs
-aws configure          # set up AWS CLI with YC-event credits
+cp .env.example .env   # fill in ANTHROPIC_API_KEY
 ```
-
-AWS Bedrock is used for all inference (pays with AWS credits). Enable model access in the Bedrock console for `us-east-1`: Claude Sonnet and Llama-3-8B.
 
 ## Running the Pipeline
 
@@ -60,8 +57,8 @@ AWS Bedrock is used for all inference (pays with AWS credits). Enable model acce
 Individual steps:
 ```bash
 python src/collect.py --download-only          # download BFCL-V3 test cases
-python src/collect.py --role strong [--limit N] # run Claude Sonnet via Bedrock
-python src/collect.py --role weak   [--limit N] # run Llama-3-8B via Bedrock
+python src/collect.py --role strong [--limit N] # run Claude Sonnet (strong model)
+python src/collect.py --role weak   [--limit N] # run Claude Haiku (weak model)
 python src/evaluate.py                          # evaluate + build dataset.jsonl
 python src/schema.py --validate data/processed/dataset.jsonl  # validate output
 ```
