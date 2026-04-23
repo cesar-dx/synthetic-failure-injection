@@ -26,7 +26,7 @@ DATA_RAW = ROOT / "data" / "raw"
 TRAJ_STRONG = ROOT / "data" / "trajectories" / "successful"
 TRAJ_WEAK = ROOT / "data" / "trajectories" / "organic_failures"
 
-ANTHROPIC_STRONG_MODEL = os.getenv("ANTHROPIC_STRONG_MODEL", "claude-sonnet-4-5-20250929")
+ANTHROPIC_STRONG_MODEL = os.getenv("ANTHROPIC_STRONG_MODEL", "claude-sonnet-4-6")
 ANTHROPIC_WEAK_MODEL = os.getenv("ANTHROPIC_WEAK_MODEL", "claude-haiku-4-5-20251001")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 

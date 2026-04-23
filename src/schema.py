@@ -9,9 +9,33 @@ import argparse
 import json
 import sys
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, field_validator
+
+
+SYNTHETIC_ERROR_TYPES = {
+    "wrong_parameter_value",
+    "wrong_tool_selected",
+    "missing_prerequisite_call",
+    "redundant_call",
+    "constraint_violation",
+}
+
+
+class InjectionMetadata(BaseModel):
+    injection_model: str
+    injection_strategy: Literal["zero_shot", "few_shot", "cot"]
+    injected_turn_index: int
+    injected_error_type: Literal[
+        "wrong_parameter_value",
+        "wrong_tool_selected",
+        "missing_prerequisite_call",
+        "redundant_call",
+        "constraint_violation",
+    ]
+    injection_timestamp: str
+    base_trajectory_path: str
 
 
 class ToolCall(BaseModel):
@@ -43,7 +67,7 @@ class TrajectoryMetadata(BaseModel):
 
 class Trajectory(BaseModel):
     id: str
-    source: Literal["strong_model", "weak_model"]
+    source: Literal["strong_model", "weak_model", "synthetic"]
     model: str
     label: Literal["success", "failure"]
     error_type: str | None
@@ -51,15 +75,22 @@ class Trajectory(BaseModel):
     function_docs: list[dict[str, Any]]
     initial_config: dict[str, Any]
     metadata: TrajectoryMetadata
+    injection_metadata: Optional[InjectionMetadata] = None
 
     @field_validator("error_type")
     @classmethod
     def error_type_consistent(cls, v: str | None, info: Any) -> str | None:
         label = info.data.get("label")
+        source = info.data.get("source")
         if label == "success" and v is not None:
             raise ValueError("error_type must be null for successful trajectories")
         if label == "failure" and v is None:
             raise ValueError("error_type must be set for failed trajectories")
+        if source == "synthetic" and v is not None and v not in SYNTHETIC_ERROR_TYPES:
+            raise ValueError(
+                f"Invalid synthetic error_type '{v}'. "
+                f"Must be one of: {sorted(SYNTHETIC_ERROR_TYPES)}"
+            )
         return v
 
 
@@ -95,7 +126,7 @@ def validate_dataset(path: str) -> None:
         sys.exit(1)
 
     error_types_seen = {r.error_type for r in records if r.label == "failure"}
-    expected_types = {
+    bfcl_types = {
         "state_inconsistent",
         "response_inconsistent",
         "decoder_failed",
@@ -103,13 +134,27 @@ def validate_dataset(path: str) -> None:
         "format_mismatch",
         "force_terminated",
     }
-    missing = expected_types - error_types_seen
-    if missing:
-        print(f"WARNING: these error types are absent from failures: {missing}")
+    organic_failures = [r for r in records if r.source != "synthetic" and r.label == "failure"]
+    if organic_failures:
+        organic_error_types = {r.error_type for r in organic_failures}
+        missing = bfcl_types - organic_error_types
+        if missing:
+            print(f"WARNING: these BFCL error types are absent from organic failures: {missing}")
+
+    synthetic = [r for r in records if r.source == "synthetic"]
+    if synthetic:
+        synthetic_error_types = {r.error_type for r in synthetic}
+        missing_synthetic = SYNTHETIC_ERROR_TYPES - synthetic_error_types
+        if missing_synthetic:
+            print(f"WARNING: these synthetic error types are absent: {missing_synthetic}")
 
     successes = sum(1 for r in records if r.label == "success")
-    failures = sum(1 for r in records if r.label == "failure")
-    print(f"OK — {len(records)} records: {successes} successes, {failures} failures")
+    organic_fail_count = sum(1 for r in records if r.source != "synthetic" and r.label == "failure")
+    synthetic_count = sum(1 for r in records if r.source == "synthetic")
+    print(
+        f"OK — {len(records)} records: {successes} successes, "
+        f"{organic_fail_count} organic failures, {synthetic_count} synthetic failures"
+    )
     print(f"     Error types present: {sorted(t for t in error_types_seen if t)}")
 
 
