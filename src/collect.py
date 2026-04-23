@@ -1,6 +1,10 @@
 """
 Download BFCL-V3 multi-turn test cases and run inference.
 
+Provider selection (automatic):
+  - If ANTHROPIC_API_KEY is set  → uses the Anthropic SDK directly
+  - Otherwise                    → uses the Stack AI bridge (sonnet_4_6 / haiku_4_5)
+
 Usage:
     python src/collect.py --download-only          # download test cases only
     python src/collect.py --role strong             # run strong model (Claude Sonnet)
@@ -12,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +26,9 @@ from tqdm import tqdm
 
 load_dotenv()
 
+# Make sure repo root is on sys.path so `from src.stackai import ...` works
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
 ROOT = Path(__file__).parent.parent
 DATA_RAW = ROOT / "data" / "raw"
 TRAJ_STRONG = ROOT / "data" / "trajectories" / "successful"
@@ -29,6 +37,10 @@ TRAJ_WEAK = ROOT / "data" / "trajectories" / "organic_failures"
 ANTHROPIC_STRONG_MODEL = os.getenv("ANTHROPIC_STRONG_MODEL", "claude-sonnet-4-6")
 ANTHROPIC_WEAK_MODEL = os.getenv("ANTHROPIC_WEAK_MODEL", "claude-haiku-4-5-20251001")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+
+# Stack AI model names for each role
+STACKAI_STRONG_MODEL = os.getenv("STACKAI_STRONG_MODEL", "sonnet_4_6")
+STACKAI_WEAK_MODEL = os.getenv("STACKAI_WEAK_MODEL", "haiku_4_5")
 
 TEST_CASE_FILE = DATA_RAW / "BFCL_v3_multi_turn_base.json"
 
@@ -134,9 +146,6 @@ def collect_anthropic(role: str, limit: int | None, temperature: float = 0.0) ->
     except ImportError:
         raise ImportError("Run: pip install anthropic")
 
-    if not ANTHROPIC_API_KEY:
-        raise ValueError("ANTHROPIC_API_KEY is not set in .env")
-
     model = ANTHROPIC_STRONG_MODEL if role == "strong" else ANTHROPIC_WEAK_MODEL
     out_dir = TRAJ_STRONG if role == "strong" else TRAJ_WEAK
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -171,6 +180,83 @@ def collect_anthropic(role: str, limit: int | None, temperature: float = 0.0) ->
 
 
 # ---------------------------------------------------------------------------
+# Stack AI inference (multi-turn formatted as a single text prompt per turn)
+# ---------------------------------------------------------------------------
+
+def _format_conversation_prompt(system_prompt: str, messages: list[dict]) -> str:
+    """
+    Render the system prompt + full conversation history as a single text block
+    for the Stack AI text-in/text-out bridge.
+
+    The model sees the full context and is asked to produce the next assistant turn.
+    """
+    lines = [
+        system_prompt,
+        "",
+        "=" * 60,
+        "CONVERSATION SO FAR:",
+        "=" * 60,
+    ]
+    for msg in messages:
+        role = msg["role"]
+        content = msg["content"]
+        if isinstance(content, list):
+            content = " ".join(
+                b.get("text", "") for b in content if isinstance(b, dict)
+            )
+        label = "User" if role == "user" else "Assistant"
+        lines.append(f"\n{label}: {content}")
+
+    lines.append(
+        "\n" + "=" * 60 +
+        "\nRespond as the Assistant for the next turn. "
+        "Output ONLY your response — no label, no explanation."
+    )
+    return "\n".join(lines)
+
+
+def collect_stackai(role: str, limit: int | None, temperature: float = 0.0) -> None:
+    from src.stackai import StackAIClient
+
+    model_name = STACKAI_STRONG_MODEL if role == "strong" else STACKAI_WEAK_MODEL
+    out_dir = TRAJ_STRONG if role == "strong" else TRAJ_WEAK
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    test_cases = load_test_cases(limit)
+    client = StackAIClient()
+
+    print(f"Running {role} model ({model_name}) via Stack AI on {len(test_cases)} test cases...")
+
+    for tc in tqdm(test_cases):
+        tc_id = tc.get("id", "unknown")
+        out_file = out_dir / f"{tc_id}.json"
+        if out_file.exists():
+            continue  # resume support
+
+        system_prompt = build_system_prompt(tc)
+        all_turns_raw: list[str] = []
+        messages: list[dict] = []
+
+        for turn_group in tc.get("question", []):
+            for msg in turn_group:
+                messages.append({"role": msg["role"], "content": msg["content"]})
+
+            if messages and messages[-1]["role"] == "user":
+                prompt = _format_conversation_prompt(system_prompt, messages)
+                try:
+                    raw = client.query(model_name, prompt)
+                except Exception as exc:
+                    print(f"  Error for {tc_id}: {exc}")
+                    raw = ""
+                all_turns_raw.append(raw)
+                messages.append({"role": "assistant", "content": raw})
+
+        _write_trajectory(out_dir, tc_id, model_name, role, temperature, tc, all_turns_raw)
+
+    print(f"Done. Results in {out_dir}/")
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -185,8 +271,11 @@ def main() -> None:
 
     if args.download_only:
         download_test_cases()
-    else:
+    elif ANTHROPIC_API_KEY:
         collect_anthropic(args.role, args.limit, args.temperature)
+    else:
+        print("ANTHROPIC_API_KEY not set — using Stack AI bridge.")
+        collect_stackai(args.role, args.limit, args.temperature)
 
 
 if __name__ == "__main__":
