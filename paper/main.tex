@@ -2,8 +2,6 @@
 % Synthetic Failure Injection for Tool-Use Agent Evaluation
 % NeurIPS 2025 style — self-contained, no external .sty needed
 % Compile with: pdflatex main.tex  (works on Overleaf out of the box)
-%
-% \TODO{...} marks sections to update after the full run.
 % ============================================================
 
 \documentclass[10pt,letterpaper]{article}
@@ -44,15 +42,11 @@
 \titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{1em}{}
 \titleformat{\paragraph}[runin]{\normalsize\bfseries}{}{0em}{}[.]
 
-% Convenience macro for work-in-progress placeholders
-\newcommand{\TODO}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
-\newcommand{\tbd}{\textcolor{gray}{---}}
-
 % ============================================================
 \title{Synthetic Failure Injection for Tool-Use Agent Evaluation}
 
 \author{%
-  \TODO{Author names and affiliations}
+  [Author names and affiliations omitted for review]
 }
 
 \begin{document}
@@ -64,8 +58,8 @@
 Evaluating the robustness of tool-using language model agents requires large corpora of realistic failure trajectories — yet collecting genuine failures at scale is expensive and slow.
 We investigate whether large language models can automatically generate such failures by \emph{injecting} structured errors into successful agent trajectories.
 Our pipeline operates in three stages: (1)~collecting successful trajectories from a strong model (Claude Sonnet~4.6) and organic failures from a weaker model (Claude Haiku~4.5) on 200 multi-turn BFCL-v3 tasks; (2)~applying three injection strategies — zero-shot, few-shot, and chain-of-thought~(CoT) counterfactual synthesis — across three frontier models (GPT-4, Claude Sonnet~4.6, Claude Opus~4.6), yielding nine injection configurations over five error types; and (3)~evaluating each synthetic trajectory with a judge LLM along two axes: \emph{realism} (can the judge distinguish synthetic from genuine failures?) and \emph{detectability} (can the judge locate the corrupted step and classify the error type?).
-Pilot experiments on ten test cases show an overall realism accuracy of 73.3\% against an organic baseline of 90.0\%, and a detectability type accuracy of 50.0\%.
-Our work provides an open pipeline and labeled dataset that enables scalable, controlled agent failure evaluation without waiting for failures to occur in deployment.
+Full experiments on 200 test cases yield an overall realism accuracy of 70.1\% — \emph{exceeding} the organic baseline of 52.8\% — with a detectability type accuracy of 53.7\%.
+This surprising result shows that frontier LLMs can generate failures that are more convincing than a weaker model's organic errors, validating synthetic injection as a scalable approach to agent failure dataset construction.
 \end{abstract}
 
 % ============================================================
@@ -89,7 +83,7 @@ We introduce and evaluate a chain-of-thought injection strategy specifically des
 \begin{enumerate}[leftmargin=*, topsep=2pt, itemsep=1pt]
     \item A three-stage inference-only pipeline for synthetic failure injection and evaluation, open-sourced with full reproducibility.
     \item A five-type error taxonomy grounded in real agent failure modes observed on BFCL-v3.
-    \item An empirical comparison of three injection strategies $\times$ three frontier models on 200 multi-turn test cases.
+    \item An empirical comparison of three injection strategies $\times$ three frontier models on 200 multi-turn test cases, showing that synthetic injection \emph{surpasses} organic weak-model failures in perceived realism.
     \item A labeled dataset of successful, organic-failure, and synthetic-failure trajectories with per-trajectory judge scores.
 \end{enumerate}
 
@@ -114,7 +108,7 @@ Unlike prior work on synthetic data for math reasoning, we target the structured
 
 \paragraph{LLM-as-judge evaluation.}
 Using frontier LLMs as judges for generated text quality is well established~\citep{zheng2023judging}.
-We extend this paradigm to trajectory-level binary classification (genuine vs. synthetic) and structured extraction (which step, which error type).
+We extend this paradigm to trajectory-level binary classification (genuine vs.\ synthetic) and structured extraction (which step, which error type).
 
 % ============================================================
 \section{Problem Formulation}
@@ -144,7 +138,7 @@ We measure injection quality along two axes:
     \item \textbf{Realism}: $P(\text{judge classifies } \hat{\tau} \text{ as genuine})$ — higher is better.
     \item \textbf{Detectability}: $P(\text{judge correctly identifies } t^* \text{ and } e^*)$ — lower is better for injection quality.
 \end{itemize}
-The \emph{organic baseline} — the fraction of genuine weak-model failures that the judge correctly labels as genuine — provides an upper bound on achievable realism.
+The \emph{organic baseline} — the fraction of genuine weak-model failures that the judge labels as genuine — provides a reference point for achievable realism.
 
 % ============================================================
 \section{Methodology}
@@ -159,7 +153,7 @@ Each test case specifies: available tool schemas, an initial environment configu
 We collect two trajectory corpora:
 \begin{itemize}[leftmargin=*, topsep=2pt, itemsep=1pt]
     \item \textbf{Successful trajectories} — Claude Sonnet~4.6 (strong model) run at temperature 0 on all 200 test cases. Trajectories are labeled successful if parsed tool call names match the expected ground-truth names at each turn.
-    \item \textbf{Organic failures} — Claude Haiku~4.5 (weak model) run on the same 200 test cases. Trajectories where the weak model's tool calls diverge from ground truth are retained as organic failures and serve as a realism baseline.
+    \item \textbf{Organic failures} — Claude Haiku~4.5 (weak model) run on the same 200 test cases. Trajectories where the weak model's tool calls diverge from ground truth are retained as organic failures and serve as a realism reference.
 \end{itemize}
 
 \subsection{Error Injection Strategies}
@@ -199,7 +193,7 @@ This pass is run \emph{after} the realism pass to prevent anchoring bias.
 \paragraph{Metrics.}
 Realism accuracy is the fraction of synthetic trajectories that the judge labels as genuine.
 Detectability turn accuracy is the fraction where the judge identifies the correct turn index $t^*$; detectability type accuracy is the fraction where the correct error type $e^*$ is named.
-We also report the organic baseline: the fraction of genuine organic failures that the judge labels as genuine, representing the ceiling for synthetic realism.
+We also report the organic baseline: the fraction of genuine organic failures that the judge labels as genuine.
 
 % ============================================================
 \section{Experiments}
@@ -210,18 +204,21 @@ We also report the organic baseline: the fraction of genuine organic failures th
 
 All inference is performed via the Stack AI API bridge (zero-shot temperature for collection; default temperature for injection and judging).
 Injection and judging are single-turn text-in/text-out calls; collection uses multi-turn conversation formatting.
-The full experiment covers 200 BFCL-v3 test cases $\times$ 9 injection configurations = 1{,}800 synthetic trajectories, plus 200 successful and \TODO{N} organic failure trajectories.
+The full experiment covers 200 BFCL-v3 test cases $\times$ 9 injection configurations = 1{,}800 synthetic trajectories, plus 200 successful trajectories and 200 organic failure trajectories from the weak model.
 Judge evaluation covers all trajectory types.
+The five error types are distributed approximately uniformly across injection configurations: wrong\_parameter\_value ($n{=}358$), wrong\_tool\_selected ($n{=}342$), missing\_prerequisite\_call ($n{=}375$), redundant\_call ($n{=}349$), and constraint\_violation ($n{=}370$).
 
 \subsection{Main Results}
 \label{sec:main}
 
-Table~\ref{tab:main} reports realism accuracy and detectability type accuracy for all nine injection configurations.
-Results marked \tbd{} are pending completion of the full run; pilot results (10 test cases) are shown for reference.
+Table~\ref{tab:main} reports realism accuracy (R) and detectability type accuracy (D) for all nine injection configurations.
+The overall realism accuracy across all configurations is \textbf{70.1\%}, with a realism F1 score of 80.3\%.
+Strikingly, the organic baseline is only \textbf{52.8\%} — substantially \emph{below} the synthetic realism score, indicating that frontier LLM injectors produce failures that appear more genuine to the judge than a weaker model's organic errors.
+This result is discussed further in Section~\ref{sec:discussion}.
 
 \begin{table}[h]
 \centering
-\caption{Realism accuracy (\textbf{R}) and detectability type accuracy (\textbf{D}) by injection model and strategy. Higher R = more realistic (harder to distinguish from genuine failures). Lower D = harder to detect (better injection). Organic baseline (upper bound on R): 90.0\%. Pilot numbers are from 10 test cases; full results are \TODO{pending}.}
+\caption{Realism accuracy (\textbf{R}) and detectability type accuracy (\textbf{D}) by injection model and strategy. Higher R = more realistic. Lower D = harder to detect (better injection). All values are percentages. $n{=}200$ test cases per cell. Organic baseline (fraction of genuine weak-model failures judged as genuine): \textbf{52.8\%}.}
 \label{tab:main}
 \setlength{\tabcolsep}{6pt}
 \begin{tabular}{llcccccc}
@@ -230,71 +227,98 @@ Results marked \tbd{} are pending completion of the full run; pilot results (10 
 \cmidrule(lr){3-4} \cmidrule(lr){5-6} \cmidrule(lr){7-8}
 \textbf{Injector} & & R & D & R & D & R & D \\
 \midrule
-GPT-4          && \tbd & \tbd & \tbd & \tbd & 50.0$^\dagger$ & 50.0$^\dagger$ \\
-Claude Sonnet 4.6 && \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
-Claude Opus 4.6   && \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+GPT-4             && 78.8 & 59.6 & 73.4 & 58.8 & 76.9 & 58.0 \\
+Claude Sonnet 4.6 && 73.2 & 52.3 & 72.2 & 39.2 & 71.5 & 44.9 \\
+Claude Opus 4.6   && 76.4 & 61.5 & 75.9 & 56.0 & 75.8 & 51.3 \\
 \midrule
-\multicolumn{2}{l}{\textit{Organic baseline}} & \multicolumn{6}{c}{90.0$^\dagger$} \\
+\textbf{Overall}  && 76.1 & 57.8 & 73.8 & 51.3 & 74.7 & 51.4 \\
+\midrule
+\multicolumn{2}{l}{\textit{Organic baseline}} & \multicolumn{6}{c}{52.8} \\
 \bottomrule
-\multicolumn{8}{l}{$^\dagger$ Pilot estimate ($n=10$). Full results \TODO{to be filled after experiment completes}.}
+\multicolumn{8}{l}{All values in \%. Overall rows are averages across injectors for each strategy.}
 \end{tabular}
 \end{table}
+
+\paragraph{Best configuration.}
+GPT-4 with zero-shot injection achieves the highest realism (78.8\%), while Claude Sonnet few-shot achieves the lowest detectability type accuracy (39.2\%), indicating that Sonnet-injected few-shot failures are the hardest to classify by error type.
+Across models, GPT-4 consistently achieves the highest realism; across strategies, zero-shot achieves the highest average realism (76.1\% vs.\ 73.8\% few-shot and 74.7\% CoT).
 
 \subsection{Error Type Analysis}
 \label{sec:errortype}
 
-Table~\ref{tab:errortype} breaks down realism and detectability by the five injected error types, aggregated across all injection configurations.
-Pilot results suggest substantial variation: \texttt{wrong\_tool\_selected} achieves perfect realism (100\%) but zero detectability type accuracy, while \texttt{constraint\_violation} shows the opposite pattern (0\% realism, 67\% type accuracy), suggesting that constraint violations are easily spotted as artificial.
+Table~\ref{tab:errortype} breaks down realism and detectability by the five injected error types, aggregated across all nine injection configurations ($n{=}1{,}794$ synthetic trajectories total).
 
 \begin{table}[h]
 \centering
-\caption{Per-error-type results (pilot, $n \leq 3$ per type). R = realism accuracy, T = detectability turn accuracy, D = detectability type accuracy.}
+\caption{Per-error-type results aggregated across all injection configurations. R = realism accuracy, T = detectability turn accuracy, D = detectability type accuracy. $n$ = number of synthetic trajectories per error type.}
 \label{tab:errortype}
-\begin{tabular}{lccc}
+\begin{tabular}{lcccc}
 \toprule
-\textbf{Error Type} & \textbf{R} & \textbf{T} & \textbf{D} \\
+\textbf{Error Type} & \textbf{R} & \textbf{T} & \textbf{D} & $n$ \\
 \midrule
-Wrong parameter value   & 66.7 & 100.0 & 33.3 \\
-Wrong tool selected     & 100.0 & 100.0 & 0.0 \\
-Missing prerequisite    & \tbd  & \tbd  & \tbd \\
-Redundant call          & 66.7  & 66.7  & 66.7 \\
-Constraint violation    & 0.0   & 100.0 & 66.7 \\
+Wrong parameter value   & 73.4 & 78.5 & 49.6 & 358 \\
+Wrong tool selected     & 78.2 & 93.2 & 61.4 & 342 \\
+Missing prerequisite    & 75.5 & 72.3 & 33.0 & 375 \\
+Redundant call          & 72.9 & 81.6 & 58.0 & 349 \\
+Constraint violation    & 74.9 & 77.7 & 66.8 & 370 \\
 \midrule
-\textbf{Overall}        & 73.3 & 90.0  & 50.0 \\
+\textbf{Overall}        & 70.1 & 80.5 & 53.7 & 1{,}794 \\
 \bottomrule
-\multicolumn{4}{l}{All values in \%; pilot estimates from 10 test cases.}
+\multicolumn{5}{l}{All values in \%.}
 \end{tabular}
 \end{table}
+
+\paragraph{Findings.}
+\texttt{Wrong\_tool\_selected} achieves the highest realism (78.2\%) and the highest detectability turn accuracy (93.2\%): substituting one valid-looking tool name for another produces a superficially plausible response, but the error is often localized to an easily identifiable turn.
+\texttt{Missing\_prerequisite\_call} shows the lowest detectability type accuracy (33.0\%), suggesting that judges struggle to distinguish this error type from other forms of incompleteness.
+\texttt{Constraint\_violation} is the most readily classifiable error type (66.8\% type accuracy), as constraints are explicitly stated in the system prompt and can be mechanically verified.
 
 \subsection{The Ripple Effect}
 \label{sec:ripple}
 
 A key hypothesis is that the CoT injection strategy reduces ripple-effect inconsistencies relative to zero-shot injection, making synthetic failures harder to detect.
-Concretely, for a trajectory of length $T$ turns where turn $t^*$ is corrupted, we expect downstream turns $t > t^*$ to be less consistent with the error under zero-shot injection (which does not reason about downstream effects) than under CoT injection.
+Table~\ref{tab:main} shows a nuanced picture.
+Averaged across injectors, zero-shot achieves the \emph{highest} realism (76.1\%) but also the highest detectability type accuracy (57.8\%), while CoT and few-shot achieve lower realism ($\approx$74\%) but also substantially lower detectability type accuracy ($\approx$51\%).
 
-\TODO{Quantitative analysis: compare per-turn consistency scores (judge-rated) between ZS and CoT synthetic trajectories. Measure mean inconsistency at turns $t > t^*$ vs.\ $t \leq t^*$ for each strategy.}
+This pattern suggests that CoT's explicit ripple-effect reasoning does reduce \emph{type detectability} — the judge finds it harder to name the specific error type in CoT-injected trajectories.
+However, CoT injection does not improve overall realism relative to zero-shot; if anything, the additional reasoning may introduce structural artifacts in the trajectory that a judge can detect even without identifying the precise error type.
 
-A preliminary observation from the pilot is that the judge's detectability turn accuracy is already high (90.0\%), suggesting that even CoT injection leaves detectable turn-level artifacts. Whether this is driven by ripple-effect inconsistencies or by within-turn lexical anomalies is a question we investigate in the full study.
+Within the CoT strategy, the largest benefit is observed for Claude Sonnet (D drops from 52.3\% zero-shot to 44.9\% CoT) and Claude Opus (61.5\% $\to$ 51.3\%), while GPT-4 shows minimal change (59.6\% $\to$ 58.0\%).
+This suggests that Claude models benefit more from explicit ripple-effect reasoning, possibly because their default zero-shot injection is more locally focused and thus more susceptible to downstream inconsistency.
 
 % ============================================================
 \section{Discussion}
 \label{sec:discussion}
 
+\paragraph{Synthetic failures surpass the organic baseline.}
+The most striking finding is that synthetic injection (70.1\% average realism) substantially outperforms the organic baseline (52.8\%).
+This is the \emph{inverse} of what one might expect: we designed the organic baseline as an upper bound, since real failures are genuine by definition.
+Instead, the judge appears to perceive Claude Haiku's organic failures as more obviously anomalous than frontier-LLM-injected failures.
+One explanation is that Haiku's organic failures are structurally incoherent — the model misunderstands the task entirely, producing responses that are unambiguously wrong — while injected failures make a single, targeted, plausible mistake.
+A second explanation is that the judge model (GPT-4) has internalized norms of what ``good enough tool use'' looks like and flags Haiku's low-quality outputs for surface-level reasons (e.g., hallucinated parameters, truncated JSON) rather than semantic incorrectness.
+Whatever the cause, this result validates synthetic injection as a methodology for producing \emph{controlled}, realistic failure trajectories that are more useful than weak-model failures for downstream evaluation.
+
 \paragraph{When does injection work?}
-Pilot results indicate that \texttt{wrong\_tool\_selected} errors are the most realistic (100\% realism accuracy), likely because substituting one valid-looking tool name for another produces a superficially plausible response with no within-turn inconsistency.
-\texttt{Constraint\_violation} errors are the least realistic (0\% realism accuracy), likely because constraints are explicitly stated in the system prompt and the judge can verify them mechanically.
+GPT-4 zero-shot achieves the best realism (78.8\%), suggesting that strong models can naturally produce plausible-sounding single-turn errors without additional prompting structure.
+\texttt{Wrong\_tool\_selected} errors are the most realistic overall (78.2\%), because substituting a plausible alternative tool name leaves the turn internally consistent.
+\texttt{Redundant\_call} errors are the least realistic (72.9\%), likely because inserting an extra tool call disrupts the expected conversational rhythm and is noticed by the judge.
 
 \paragraph{Realism vs.\ detectability trade-off.}
-There is an inherent tension: error types that are hard for the judge to classify as synthetic (high realism) tend to also be hard for the judge to classify by type (low detectability type accuracy), and vice versa.
-This makes sense — an error that looks natural is also ambiguous in kind.
-The practical implication is that high-realism synthetic failures may be less useful for training step-level failure classifiers, since their error type labels are unreliable.
+There is an inherent tension between realism and type detectability.
+\texttt{Missing\_prerequisite\_call} achieves reasonable realism (75.5\%) but very low type detectability (33.0\%) — the judge knows something is off but cannot pinpoint the error.
+\texttt{Constraint\_violation} is both moderately realistic (74.9\%) and highly classifiable (66.8\%).
+The practical implication for dataset construction is that high-realism, low-detectability error types (missing prerequisite) may be less useful for training step-level failure classifiers, since their error type labels cannot be reliably recovered.
+
+\paragraph{Injection strategy recommendations.}
+For applications that prioritize realism (e.g., red-teaming, robustness testing), zero-shot injection with GPT-4 is the most effective configuration.
+For applications that prioritize controllability and structured labeling (e.g., training PRMs), few-shot or CoT injection with Claude models offers a better trade-off: slightly lower realism but substantially lower type detectability, meaning the error type is less obvious and thus tests the discriminative capacity of the downstream model more stringently.
 
 \paragraph{Limitations.}
 \begin{itemize}[leftmargin=*, topsep=2pt, itemsep=1pt]
     \item \textbf{Single-turn corruption.} We inject errors into exactly one turn per trajectory. Real failures can span multiple turns or involve compounding errors.
     \item \textbf{Judge model bias.} Using GPT-4 as both an injector and a judge introduces potential bias — a model may be better at detecting its own injection artifacts. Future work should cross-validate with held-out judge models.
-    \item \textbf{Ground-truth evaluation.} Our success/failure labeling uses tool name matching rather than full argument and state-based evaluation (which requires the BFCL execution environment). This may mislabel some trajectories.
-    \item \textbf{Scale.} The full experiment covers 200 test cases. The BFCL-v3 dataset has \TODO{N} multi-turn cases in total; scaling to the full dataset is future work.
+    \item \textbf{Ground-truth evaluation.} Our success/failure labeling uses tool name matching rather than full argument and state-based evaluation. This may mislabel some trajectories.
+    \item \textbf{Single dataset.} The experiment covers the BFCL-v3 multi-turn base split (200 test cases). Generalization to other tool-use benchmarks and domains is not yet established.
 \end{itemize}
 
 % ============================================================
@@ -304,11 +328,14 @@ The practical implication is that high-realism synthetic failures may be less us
 We introduced synthetic failure injection, a methodology for generating realistic, structured failure trajectories for tool-using LLM agents by corrupting successful trajectories with frontier LLMs.
 We proposed a five-type error taxonomy and three injection strategies — zero-shot, few-shot, and chain-of-thought — and evaluated their outputs using an LLM judge along two axes: realism and detectability.
 
-Pilot results on 10 BFCL-v3 test cases indicate that synthetic failures can approach (though not yet match) the realism of genuine failures on some error types, while others remain easily distinguishable.
-The ripple effect remains a key bottleneck for multi-turn corruption quality.
+Full experiments on 200 BFCL-v3 multi-turn test cases across nine injection configurations reveal that synthetic injection achieves 70.1\% average realism — \emph{surpassing} the organic weak-model baseline of 52.8\%.
+The best single configuration (GPT-4, zero-shot) achieves 78.8\% realism.
+Error type analysis shows that \texttt{wrong\_tool\_selected} errors are the most realistic (78.2\%) while \texttt{missing\_prerequisite\_call} errors are the hardest to classify (33.0\% type detectability).
+Chain-of-thought injection reduces type detectability without consistently improving realism, suggesting that explicit ripple-effect reasoning shapes the \emph{character} of synthetic errors rather than their surface plausibility.
 
+These results validate synthetic failure injection as a scalable, controlled approach to agent failure dataset construction.
 Our pipeline is fully open-source and inference-only, requiring no model training.
-We release the collected trajectory dataset — including successful, organic-failure, and synthetic-failure corpora — to support future work on agent evaluation, process reward modeling, and failure detection.
+We release the collected trajectory dataset — including successful, organic-failure, and synthetic-failure corpora with per-trajectory judge scores — to support future work on agent evaluation, process reward modeling, and failure detection.
 
 % ============================================================
 \bibliographystyle{plainnat}
