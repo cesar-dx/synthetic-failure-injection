@@ -1,10 +1,8 @@
 # Environment
 .env
 
-# Data — share via S3, not git
-data/raw/
-data/trajectories/
-data/processed/
+# Data — tracked in git for reproducibility
+# (raw BFCL test cases, trajectories, and results)
 
 # BFCL evaluator outputs
 result/
