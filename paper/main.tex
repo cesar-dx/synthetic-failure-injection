@@ -1,18 +1,27 @@
 % ============================================================
 % Synthetic Failure Injection for Tool-Use Agent Evaluation
-% NeurIPS 2025 — Datasets and Benchmarks Track
-%
-% Compile with: pdflatex main.tex
-% Requires: neurips_2025.sty (download from neurips.cc)
+% NeurIPS 2025 style — self-contained, no external .sty needed
+% Compile with: pdflatex main.tex  (works on Overleaf out of the box)
 %
 % \TODO{...} marks sections to update after the full run.
 % ============================================================
 
-\documentclass{article}
+\documentclass[10pt,letterpaper]{article}
 
-\usepackage{neurips_2025}   % NeurIPS 2025 style file
+% ---- NeurIPS-style geometry & fonts (no neurips_2025.sty needed) -----------
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
+\usepackage{times}            % Times Roman, as used by NeurIPS
+\usepackage[
+  letterpaper,
+  top=1in, bottom=1in,
+  left=1.5in, right=1.5in
+]{geometry}
+\usepackage{setspace}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+
+% ---- Standard packages -----------------------------------------------------
 \usepackage{hyperref}
 \usepackage{url}
 \usepackage{booktabs}
@@ -26,6 +35,14 @@
 \usepackage{enumitem}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta, positioning, shapes.geometric, fit}
+\usepackage{natbib}
+\setcitestyle{authoryear,round}
+
+% ---- NeurIPS-style title block ---------------------------------------------
+\usepackage{titlesec}
+\titleformat{\section}{\large\bfseries}{\thesection}{1em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{1em}{}
+\titleformat{\paragraph}[runin]{\normalsize\bfseries}{}{0em}{}[.]
 
 % Convenience macro for work-in-progress placeholders
 \newcommand{\TODO}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
@@ -294,8 +311,8 @@ Our pipeline is fully open-source and inference-only, requiring no model trainin
 We release the collected trajectory dataset — including successful, organic-failure, and synthetic-failure corpora — to support future work on agent evaluation, process reward modeling, and failure detection.
 
 % ============================================================
-\bibliography{references}
 \bibliographystyle{plainnat}
+\bibliography{references}
 
 \appendix
 
