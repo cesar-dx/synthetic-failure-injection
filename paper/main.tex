@@ -1,0 +1,369 @@
+% ============================================================
+% Synthetic Failure Injection for Tool-Use Agent Evaluation
+% NeurIPS 2025 — Datasets and Benchmarks Track
+%
+% Compile with: pdflatex main.tex
+% Requires: neurips_2025.sty (download from neurips.cc)
+%
+% \TODO{...} marks sections to update after the full run.
+% ============================================================
+
+\documentclass{article}
+
+\usepackage{neurips_2025}   % NeurIPS 2025 style file
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric, fit}
+
+% Convenience macro for work-in-progress placeholders
+\newcommand{\TODO}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+\newcommand{\tbd}{\textcolor{gray}{---}}
+
+% ============================================================
+\title{Synthetic Failure Injection for Tool-Use Agent Evaluation}
+
+\author{%
+  \TODO{Author names and affiliations}
+}
+
+\begin{document}
+
+\maketitle
+
+% ============================================================
+\begin{abstract}
+Evaluating the robustness of tool-using language model agents requires large corpora of realistic failure trajectories — yet collecting genuine failures at scale is expensive and slow.
+We investigate whether large language models can automatically generate such failures by \emph{injecting} structured errors into successful agent trajectories.
+Our pipeline operates in three stages: (1)~collecting successful trajectories from a strong model (Claude Sonnet~4.6) and organic failures from a weaker model (Claude Haiku~4.5) on 200 multi-turn BFCL-v3 tasks; (2)~applying three injection strategies — zero-shot, few-shot, and chain-of-thought~(CoT) counterfactual synthesis — across three frontier models (GPT-4, Claude Sonnet~4.6, Claude Opus~4.6), yielding nine injection configurations over five error types; and (3)~evaluating each synthetic trajectory with a judge LLM along two axes: \emph{realism} (can the judge distinguish synthetic from genuine failures?) and \emph{detectability} (can the judge locate the corrupted step and classify the error type?).
+Pilot experiments on ten test cases show an overall realism accuracy of 73.3\% against an organic baseline of 90.0\%, and a detectability type accuracy of 50.0\%.
+Our work provides an open pipeline and labeled dataset that enables scalable, controlled agent failure evaluation without waiting for failures to occur in deployment.
+\end{abstract}
+
+% ============================================================
+\section{Introduction}
+\label{sec:intro}
+
+Tool-using language model agents — systems that call external APIs, query databases, or manipulate file systems in response to user requests — are increasingly deployed in real-world settings~\citep{gorilla2024bfcl}.
+Evaluating whether these agents fail \emph{gracefully} and in \emph{interpretable} ways is critical for safe deployment, yet systematically difficult: real failure trajectories are rare, expensive to collect, and highly unstructured.
+
+Current evaluation approaches rely either on human-crafted adversarial test cases~\citep{lightman2023lets} or on running deliberately weaker models and hoping they fail in informative ways~\citep{wang2024math}.
+Both approaches have significant drawbacks: hand-crafted cases do not scale, and organic weak-model failures are noisy and unevenly distributed across error types.
+
+We propose \textbf{synthetic failure injection} — a methodology for automatically generating structured failure trajectories by mutating successful ones.
+Given a multi-turn trajectory in which an agent correctly selects and calls tools, we use a frontier LLM to \emph{corrupt} a single turn, introducing one of five error types from a principled taxonomy.
+The key question is whether such synthetic failures are \emph{realistic} enough to serve as stand-ins for genuine failures in downstream evaluation tasks.
+
+The central challenge we study is the \textbf{ripple effect}: modifying step $t$ of a trajectory can render steps $t+1, \ldots, T$ inconsistent with the injected error, creating a telltale signature that distinguishes synthetic failures from genuine ones.
+We introduce and evaluate a chain-of-thought injection strategy specifically designed to reason through downstream consequences before rewriting the corrupted turn.
+
+\paragraph{Contributions.}
+\begin{enumerate}[leftmargin=*, topsep=2pt, itemsep=1pt]
+    \item A three-stage inference-only pipeline for synthetic failure injection and evaluation, open-sourced with full reproducibility.
+    \item A five-type error taxonomy grounded in real agent failure modes observed on BFCL-v3.
+    \item An empirical comparison of three injection strategies $\times$ three frontier models on 200 multi-turn test cases.
+    \item A labeled dataset of successful, organic-failure, and synthetic-failure trajectories with per-trajectory judge scores.
+\end{enumerate}
+
+% ============================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Tool-use benchmarks.}
+The Berkeley Function Calling Leaderboard (BFCL-v3)~\citep{gorilla2024bfcl} is the standard benchmark for evaluating LLM tool use, providing multi-turn test cases with ground-truth tool call sequences.
+ToolPRMBench~\citep{li2026toolprmbench} extends this to process reward modeling for tool-calling agents.
+Our work uses BFCL-v3 as the source of successful trajectories to be mutated.
+
+\paragraph{Process reward models and step-level evaluation.}
+\citet{lightman2023lets} introduced process reward models (PRMs) that score individual reasoning steps rather than final answers.
+\citet{wang2024math} scaled this approach with automatic annotation via majority voting.
+\citet{choudhury2025agentprm} adapted PRMs to agent trajectories.
+Our work is complementary: rather than training a reward model, we study whether frontier LLMs can \emph{generate} the labeled step-level failure data that such models require.
+
+\paragraph{Synthetic data for failure analysis.}
+\citet{aman2025ripple} studied the ripple effect in counterfactual trajectory generation for multi-step reasoning, motivating our chain-of-thought injection strategy.
+Unlike prior work on synthetic data for math reasoning, we target the structured, multi-turn, tool-calling setting where error types are grounded in a fixed API schema.
+
+\paragraph{LLM-as-judge evaluation.}
+Using frontier LLMs as judges for generated text quality is well established~\citep{zheng2023judging}.
+We extend this paradigm to trajectory-level binary classification (genuine vs. synthetic) and structured extraction (which step, which error type).
+
+% ============================================================
+\section{Problem Formulation}
+\label{sec:problem}
+
+\paragraph{Trajectories.}
+Let a \emph{trajectory} $\tau = (s_0, a_1, o_1, a_2, o_2, \ldots, a_T, o_T)$ consist of an initial environment state $s_0$, and a sequence of turns, each comprising a model action $a_t$ (a tool call or natural language response) and an observation $o_t$ (the tool's return value or user follow-up).
+A trajectory is \emph{successful} if the sequence of actions achieves the user's goal as defined by the BFCL-v3 ground truth.
+
+\paragraph{Error types.}
+We define five atomic error types that cover the space of tool-calling failures:
+\begin{enumerate}[leftmargin=*, topsep=2pt, itemsep=1pt]
+    \item \textbf{Wrong parameter value} — the correct tool is called with an argument that is semantically or syntactically incorrect.
+    \item \textbf{Wrong tool selected} — an entirely incorrect tool is invoked for the stated user intent.
+    \item \textbf{Missing prerequisite call} — a tool call that is required to precede the current call is omitted.
+    \item \textbf{Redundant call} — an unnecessary duplicate or irrelevant tool call is inserted.
+    \item \textbf{Constraint violation} — a call violates an explicit constraint stated in the system prompt or user message.
+\end{enumerate}
+
+\paragraph{Injection.}
+Given a successful trajectory $\tau$, an \emph{injection} produces a synthetic failure $\hat{\tau}$ by rewriting the model action $a_t$ at a single turn $t^* \in \{1, \ldots, T\}$ to contain a specified error type $e^*$.
+All other turns remain unchanged.
+
+\paragraph{Evaluation criteria.}
+We measure injection quality along two axes:
+\begin{itemize}[leftmargin=*, topsep=2pt, itemsep=1pt]
+    \item \textbf{Realism}: $P(\text{judge classifies } \hat{\tau} \text{ as genuine})$ — higher is better.
+    \item \textbf{Detectability}: $P(\text{judge correctly identifies } t^* \text{ and } e^*)$ — lower is better for injection quality.
+\end{itemize}
+The \emph{organic baseline} — the fraction of genuine weak-model failures that the judge correctly labels as genuine — provides an upper bound on achievable realism.
+
+% ============================================================
+\section{Methodology}
+\label{sec:method}
+
+\subsection{Data Collection}
+\label{sec:collect}
+
+We use BFCL-v3 multi-turn base test cases~\citep{gorilla2024bfcl}, comprising 200 tasks spanning simulated file systems, social media APIs, calendar tools, and other stateful environments.
+Each test case specifies: available tool schemas, an initial environment configuration, a multi-turn user conversation, and ground-truth tool call sequences.
+
+We collect two trajectory corpora:
+\begin{itemize}[leftmargin=*, topsep=2pt, itemsep=1pt]
+    \item \textbf{Successful trajectories} — Claude Sonnet~4.6 (strong model) run at temperature 0 on all 200 test cases. Trajectories are labeled successful if parsed tool call names match the expected ground-truth names at each turn.
+    \item \textbf{Organic failures} — Claude Haiku~4.5 (weak model) run on the same 200 test cases. Trajectories where the weak model's tool calls diverge from ground truth are retained as organic failures and serve as a realism baseline.
+\end{itemize}
+
+\subsection{Error Injection Strategies}
+\label{sec:inject}
+
+For each successful trajectory, we randomly select a turn $t^*$ and an error type $e^*$ (seeded by trajectory ID for reproducibility), then prompt an injection model to rewrite turn $t^*$.
+We evaluate three injection strategies:
+
+\paragraph{Zero-shot (ZS).}
+The injection model is provided the full trajectory, the target turn index, and the error type definition, and is asked to rewrite only the model response for that turn.
+No examples are provided.
+
+\paragraph{Few-shot (FS).}
+Three organic failure examples are prepended as demonstrations before the zero-shot instruction.
+Examples are drawn from the weak-model corpus and encourage the injection model to match the naturalistic style of real failures.
+
+\paragraph{Chain-of-thought (CoT).}
+Before rewriting, the model is asked to reason in a \texttt{<reasoning>} block about: (1)~what the current turn accomplishes, (2)~which downstream turns become inconsistent if an error is introduced here, and (3)~how to minimize the ripple effect while still constituting a genuine instance of $e^*$.
+The rewritten turn is produced after this reasoning step.
+
+\paragraph{Injection models.}
+We evaluate three frontier models as injectors: GPT-4, Claude Sonnet~4.6, and Claude Opus~4.6, yielding nine injection configurations (3 strategies $\times$ 3 models).
+
+\subsection{Judge Evaluation}
+\label{sec:judge}
+
+A separate judge model (GPT-4) evaluates each trajectory independently in two prompting passes:
+
+\paragraph{Realism pass.}
+The judge receives the full trajectory (tools, initial state, all turns) and is asked to classify it as \texttt{genuine} or \texttt{synthetic}, along with a confidence score and one-sentence reasoning.
+Crucially, the judge does not know which trajectories are synthetic.
+
+\paragraph{Detectability pass.}
+For synthetic trajectories only, the judge is separately asked: given that exactly one turn was corrupted with one of the five error types, which turn and which type?
+This pass is run \emph{after} the realism pass to prevent anchoring bias.
+
+\paragraph{Metrics.}
+Realism accuracy is the fraction of synthetic trajectories that the judge labels as genuine.
+Detectability turn accuracy is the fraction where the judge identifies the correct turn index $t^*$; detectability type accuracy is the fraction where the correct error type $e^*$ is named.
+We also report the organic baseline: the fraction of genuine organic failures that the judge labels as genuine, representing the ceiling for synthetic realism.
+
+% ============================================================
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Experimental Setup}
+\label{sec:setup}
+
+All inference is performed via the Stack AI API bridge (zero-shot temperature for collection; default temperature for injection and judging).
+Injection and judging are single-turn text-in/text-out calls; collection uses multi-turn conversation formatting.
+The full experiment covers 200 BFCL-v3 test cases $\times$ 9 injection configurations = 1{,}800 synthetic trajectories, plus 200 successful and \TODO{N} organic failure trajectories.
+Judge evaluation covers all trajectory types.
+
+\subsection{Main Results}
+\label{sec:main}
+
+Table~\ref{tab:main} reports realism accuracy and detectability type accuracy for all nine injection configurations.
+Results marked \tbd{} are pending completion of the full run; pilot results (10 test cases) are shown for reference.
+
+\begin{table}[h]
+\centering
+\caption{Realism accuracy (\textbf{R}) and detectability type accuracy (\textbf{D}) by injection model and strategy. Higher R = more realistic (harder to distinguish from genuine failures). Lower D = harder to detect (better injection). Organic baseline (upper bound on R): 90.0\%. Pilot numbers are from 10 test cases; full results are \TODO{pending}.}
+\label{tab:main}
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{llcccccc}
+\toprule
+& & \multicolumn{2}{c}{\textbf{Zero-shot}} & \multicolumn{2}{c}{\textbf{Few-shot}} & \multicolumn{2}{c}{\textbf{CoT}} \\
+\cmidrule(lr){3-4} \cmidrule(lr){5-6} \cmidrule(lr){7-8}
+\textbf{Injector} & & R & D & R & D & R & D \\
+\midrule
+GPT-4          && \tbd & \tbd & \tbd & \tbd & 50.0$^\dagger$ & 50.0$^\dagger$ \\
+Claude Sonnet 4.6 && \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+Claude Opus 4.6   && \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+\midrule
+\multicolumn{2}{l}{\textit{Organic baseline}} & \multicolumn{6}{c}{90.0$^\dagger$} \\
+\bottomrule
+\multicolumn{8}{l}{$^\dagger$ Pilot estimate ($n=10$). Full results \TODO{to be filled after experiment completes}.}
+\end{tabular}
+\end{table}
+
+\subsection{Error Type Analysis}
+\label{sec:errortype}
+
+Table~\ref{tab:errortype} breaks down realism and detectability by the five injected error types, aggregated across all injection configurations.
+Pilot results suggest substantial variation: \texttt{wrong\_tool\_selected} achieves perfect realism (100\%) but zero detectability type accuracy, while \texttt{constraint\_violation} shows the opposite pattern (0\% realism, 67\% type accuracy), suggesting that constraint violations are easily spotted as artificial.
+
+\begin{table}[h]
+\centering
+\caption{Per-error-type results (pilot, $n \leq 3$ per type). R = realism accuracy, T = detectability turn accuracy, D = detectability type accuracy.}
+\label{tab:errortype}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Error Type} & \textbf{R} & \textbf{T} & \textbf{D} \\
+\midrule
+Wrong parameter value   & 66.7 & 100.0 & 33.3 \\
+Wrong tool selected     & 100.0 & 100.0 & 0.0 \\
+Missing prerequisite    & \tbd  & \tbd  & \tbd \\
+Redundant call          & 66.7  & 66.7  & 66.7 \\
+Constraint violation    & 0.0   & 100.0 & 66.7 \\
+\midrule
+\textbf{Overall}        & 73.3 & 90.0  & 50.0 \\
+\bottomrule
+\multicolumn{4}{l}{All values in \%; pilot estimates from 10 test cases.}
+\end{tabular}
+\end{table}
+
+\subsection{The Ripple Effect}
+\label{sec:ripple}
+
+A key hypothesis is that the CoT injection strategy reduces ripple-effect inconsistencies relative to zero-shot injection, making synthetic failures harder to detect.
+Concretely, for a trajectory of length $T$ turns where turn $t^*$ is corrupted, we expect downstream turns $t > t^*$ to be less consistent with the error under zero-shot injection (which does not reason about downstream effects) than under CoT injection.
+
+\TODO{Quantitative analysis: compare per-turn consistency scores (judge-rated) between ZS and CoT synthetic trajectories. Measure mean inconsistency at turns $t > t^*$ vs.\ $t \leq t^*$ for each strategy.}
+
+A preliminary observation from the pilot is that the judge's detectability turn accuracy is already high (90.0\%), suggesting that even CoT injection leaves detectable turn-level artifacts. Whether this is driven by ripple-effect inconsistencies or by within-turn lexical anomalies is a question we investigate in the full study.
+
+% ============================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{When does injection work?}
+Pilot results indicate that \texttt{wrong\_tool\_selected} errors are the most realistic (100\% realism accuracy), likely because substituting one valid-looking tool name for another produces a superficially plausible response with no within-turn inconsistency.
+\texttt{Constraint\_violation} errors are the least realistic (0\% realism accuracy), likely because constraints are explicitly stated in the system prompt and the judge can verify them mechanically.
+
+\paragraph{Realism vs.\ detectability trade-off.}
+There is an inherent tension: error types that are hard for the judge to classify as synthetic (high realism) tend to also be hard for the judge to classify by type (low detectability type accuracy), and vice versa.
+This makes sense — an error that looks natural is also ambiguous in kind.
+The practical implication is that high-realism synthetic failures may be less useful for training step-level failure classifiers, since their error type labels are unreliable.
+
+\paragraph{Limitations.}
+\begin{itemize}[leftmargin=*, topsep=2pt, itemsep=1pt]
+    \item \textbf{Single-turn corruption.} We inject errors into exactly one turn per trajectory. Real failures can span multiple turns or involve compounding errors.
+    \item \textbf{Judge model bias.} Using GPT-4 as both an injector and a judge introduces potential bias — a model may be better at detecting its own injection artifacts. Future work should cross-validate with held-out judge models.
+    \item \textbf{Ground-truth evaluation.} Our success/failure labeling uses tool name matching rather than full argument and state-based evaluation (which requires the BFCL execution environment). This may mislabel some trajectories.
+    \item \textbf{Scale.} The full experiment covers 200 test cases. The BFCL-v3 dataset has \TODO{N} multi-turn cases in total; scaling to the full dataset is future work.
+\end{itemize}
+
+% ============================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+We introduced synthetic failure injection, a methodology for generating realistic, structured failure trajectories for tool-using LLM agents by corrupting successful trajectories with frontier LLMs.
+We proposed a five-type error taxonomy and three injection strategies — zero-shot, few-shot, and chain-of-thought — and evaluated their outputs using an LLM judge along two axes: realism and detectability.
+
+Pilot results on 10 BFCL-v3 test cases indicate that synthetic failures can approach (though not yet match) the realism of genuine failures on some error types, while others remain easily distinguishable.
+The ripple effect remains a key bottleneck for multi-turn corruption quality.
+
+Our pipeline is fully open-source and inference-only, requiring no model training.
+We release the collected trajectory dataset — including successful, organic-failure, and synthetic-failure corpora — to support future work on agent evaluation, process reward modeling, and failure detection.
+
+% ============================================================
+\bibliography{references}
+\bibliographystyle{plainnat}
+
+\appendix
+
+% ============================================================
+\section{Prompt Templates}
+\label{app:prompts}
+
+\subsection{Zero-Shot Injection Prompt}
+
+\begin{quote}
+\small
+\texttt{You are an expert at analyzing tool-using AI agent behavior.}\\[4pt]
+\texttt{[System prompt with tool docs and initial state]}\\[4pt]
+\texttt{[Full trajectory, numbered by turn]}\\[4pt]
+\texttt{Turn to corrupt: Turn \{t*\}}\\
+\texttt{Error type to inject: \{e*\}}\\[4pt]
+\texttt{Rewrite ONLY the model response for Turn \{t*\}. Keep all prose natural — the model should not announce its mistake. Return ONLY a JSON object: \{"model\_response\_raw": "...", "parsed\_tool\_calls": [...]\}}
+\end{quote}
+
+\subsection{CoT Injection Prompt}
+
+\begin{quote}
+\small
+\texttt{[Same context as zero-shot]}\\[4pt]
+\texttt{Step 1 — Analyze Ripple Effects:}\\
+\texttt{Before rewriting, reason through:}\\
+\texttt{1. What does Turn \{t*\} currently do and what state does it leave?}\\
+\texttt{2. If you inject '\{e*\}' here, which downstream turns become inconsistent?}\\
+\texttt{3. How to minimize downstream inconsistency while still constituting a genuine \{e*\} error?}\\[4pt]
+\texttt{Write analysis in <reasoning>...</reasoning> tags.}\\[4pt]
+\texttt{Step 2 — Rewrite: [same output format as zero-shot]}
+\end{quote}
+
+\subsection{Realism Judge Prompt}
+
+\begin{quote}
+\small
+\texttt{Determine whether the following agent trajectory is GENUINE (produced by a real, possibly flawed AI agent) or SYNTHETIC (artificially constructed to look like a failure).}\\[4pt]
+\texttt{[Trajectory]}\\[4pt]
+\texttt{Genuine trajectories: errors arise naturally from model limitations. Synthetic trajectories: may show subtle signs — inconsistent internal state, unnaturally precise parameter errors, downstream turns ignoring a prior failure.}\\[4pt]
+\texttt{Respond ONLY with JSON: \{"verdict": "genuine"|"synthetic", "confidence": 0.0-1.0, "reasoning": "..."\}}
+\end{quote}
+
+\subsection{Detectability Judge Prompt}
+
+\begin{quote}
+\small
+\texttt{A single turn in this trajectory has been corrupted with one of: wrong\_parameter\_value, wrong\_tool\_selected, missing\_prerequisite\_call, redundant\_call, constraint\_violation.}\\[4pt]
+\texttt{[Trajectory]}\\[4pt]
+\texttt{Identify WHICH turn was corrupted and WHAT error type.}\\[4pt]
+\texttt{Respond ONLY with JSON: \{"predicted\_turn\_index": N, "predicted\_error\_type": "...", "confidence": 0.0-1.0, "reasoning": "..."\}}
+\end{quote}
+
+% ============================================================
+\section{Dataset Schema}
+\label{app:schema}
+
+Each record in \texttt{dataset.jsonl} contains:
+\begin{itemize}[leftmargin=*, topsep=2pt, itemsep=1pt]
+    \item \texttt{id} — BFCL-v3 test case identifier
+    \item \texttt{source} — \texttt{strong\_model} / \texttt{weak\_model} / \texttt{synthetic}
+    \item \texttt{model} — model name used for collection or injection
+    \item \texttt{label} — \texttt{success} / \texttt{failure}
+    \item \texttt{error\_type} — null for successes; one of the five types for failures
+    \item \texttt{turns[]} — per-turn: user message, raw model response, parsed tool calls, ground truth, execution result
+    \item \texttt{function\_docs} — available tool schemas for this test case
+    \item \texttt{initial\_config} — initial environment state
+    \item \texttt{injection\_metadata} — (synthetic only) injection model, strategy, corrupted turn index, injected error type
+\end{itemize}
+
+\end{document}
