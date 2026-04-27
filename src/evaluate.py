@@ -35,15 +35,27 @@ STATS_OUT = PROCESSED / "dataset_stats.json"
 # ---------------------------------------------------------------------------
 
 def parse_tool_calls(raw: str) -> list[dict]:
-    """Best-effort extraction of JSON tool calls from model output."""
+    """
+    Best-effort extraction of JSON tool calls from model output.
+
+    Uses raw_decode so nested argument objects (e.g. {"folder": "..."}) are
+    handled correctly.  The old flat-regex approach silently dropped every call
+    whose arguments contained nested braces.
+    """
     calls = []
-    for match in re.finditer(r'\{[^{}]*"name"\s*:[^{}]*\}', raw, re.DOTALL):
-        try:
-            obj = json.loads(match.group())
-            if "name" in obj:
-                calls.append({"name": obj["name"], "arguments": obj.get("arguments", {})})
-        except json.JSONDecodeError:
-            pass
+    decoder = json.JSONDecoder()
+    i = 0
+    while i < len(raw):
+        if raw[i] == "{":
+            try:
+                obj, end = decoder.raw_decode(raw, i)
+                if isinstance(obj, dict) and "name" in obj:
+                    calls.append({"name": obj["name"], "arguments": obj.get("arguments", {})})
+                i = end
+            except json.JSONDecodeError:
+                i += 1
+        else:
+            i += 1
     return calls
 
 
@@ -51,13 +63,22 @@ def parse_tool_calls(raw: str) -> list[dict]:
 # Local trajectory evaluation
 # ---------------------------------------------------------------------------
 
-def _gt_names(gt_turn: list | dict) -> set[str]:
+def _gt_names(gt_turn: list | dict | str) -> set[str]:
     """
     Extract expected tool names from one ground-truth turn entry.
-    BFCL ground truth can be a dict, a list of dicts, or a list of lists.
+
+    BFCL possible_answer ground truth uses call-string format, e.g.:
+        "mv(source='final_report.pdf', destination='temp')"
+    Legacy format uses {"name": "..."} dicts.
+    Both formats (and lists of either) are handled here.
     """
     names: set[str] = set()
-    if isinstance(gt_turn, dict):
+    if isinstance(gt_turn, str):
+        # Parse function name from BFCL call-string: "funcname(...)"
+        m = re.match(r'^(\w+)\(', gt_turn.strip())
+        if m:
+            names.add(m.group(1).lower())
+    elif isinstance(gt_turn, dict):
         n = gt_turn.get("name", "")
         if n:
             names.add(n.lower())
@@ -71,7 +92,11 @@ def _turn_correct(parsed_calls: list[dict], gt_turn: list | dict | None) -> bool
     """
     A turn is correct if:
     - There is no ground-truth expectation, OR
-    - At least one expected tool name appears in the parsed calls.
+    - ALL expected tool names appear in the parsed calls.
+
+    Requiring all (not just one) matters when a turn needs multiple sequential
+    calls (e.g. cd + mkdir + mv).  A model that calls only 'cd' and skips the
+    rest should not be labelled a success.
     """
     if not gt_turn:
         return True
@@ -81,7 +106,7 @@ def _turn_correct(parsed_calls: list[dict], gt_turn: list | dict | None) -> bool
     if not parsed_calls:
         return False
     parsed_names = {c.get("name", "").lower() for c in parsed_calls}
-    return bool(expected & parsed_names)
+    return expected.issubset(parsed_names)
 
 
 def evaluate_trajectory_locally(raw_record: dict) -> dict:

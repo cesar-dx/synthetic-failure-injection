@@ -106,9 +106,34 @@ def load_all_trajectories() -> list[dict]:
 # Prompt builders
 # ---------------------------------------------------------------------------
 
+def _parse_tool_calls_from_raw(raw: str) -> list[dict]:
+    """Extract tool calls from a raw model response string."""
+    calls = []
+    decoder = json.JSONDecoder()
+    i = 0
+    while i < len(raw):
+        if raw[i] == "{":
+            try:
+                obj, end = decoder.raw_decode(raw, i)
+                if isinstance(obj, dict) and "name" in obj:
+                    calls.append({"name": obj["name"], "arguments": obj.get("arguments", {})})
+                i = end
+            except json.JSONDecodeError:
+                i += 1
+        else:
+            i += 1
+    return calls
+
+
 def _format_for_judge(record: dict) -> str:
-    """Render a trajectory in a readable format for the judge."""
-    # Synthetic trajectories have a `turns` list already assembled by inject.py
+    """
+    Render a trajectory in a readable format for the judge.
+
+    Both synthetic and genuine trajectories are rendered identically —
+    showing the raw model response AND the parsed tool calls.  Inconsistent
+    formatting would leak the synthetic/genuine label to the judge.
+    """
+    # Synthetic trajectories have a `turns` list assembled by inject.py
     if "turns" in record:
         turns = record["turns"]
         lines: list[str] = []
@@ -116,7 +141,9 @@ def _format_for_judge(record: dict) -> str:
             lines.append(f"--- Turn {t.get('turn_index', '?')} ---")
             lines.append(f"User: {t.get('user_message', '')}")
             lines.append(f"Model: {t.get('model_response_raw', '')}")
-            tool_calls = t.get("parsed_tool_calls", [])
+            tool_calls = t.get("parsed_tool_calls") or _parse_tool_calls_from_raw(
+                t.get("model_response_raw", "")
+            )
             if tool_calls:
                 lines.append(f"Tool calls: {json.dumps(tool_calls)}")
             lines.append("")
@@ -134,21 +161,43 @@ def _format_for_judge(record: dict) -> str:
         raw = turn_responses[resp_idx] if resp_idx < len(turn_responses) else ""
         if user_msgs:
             resp_idx += 1
+        tool_calls = _parse_tool_calls_from_raw(raw)
         lines.append(f"--- Turn {t_idx} ---")
         lines.append(f"User: {user_text}")
         lines.append(f"Model: {raw}")
+        if tool_calls:
+            lines.append(f"Tool calls: {json.dumps(tool_calls)}")
         lines.append("")
     return "\n".join(lines)
 
 
 def _function_docs_summary(record: dict) -> str:
+    """
+    Return a concise but informative description of available tools.
+    The judge needs to know tool names AND their parameters to detect errors
+    like wrong_parameter_value or wrong_tool_selected.
+    """
     if "function_docs" in record:
         docs = record["function_docs"]
     else:
         tc = record.get("test_case", {})
         docs = tc.get("function", [])
-    names = [d.get("name", "?") for d in docs[:10]]
-    return ", ".join(names) + ("..." if len(docs) > 10 else "")
+
+    lines = []
+    for d in docs:
+        name = d.get("name", "?")
+        desc = d.get("description", "")
+        # One-line description (truncate to avoid token explosion)
+        short_desc = desc.split(".")[0][:120] if desc else ""
+        params = d.get("parameters", {}).get("properties", {})
+        param_names = list(params.keys())
+        required = d.get("parameters", {}).get("required", [])
+        param_str = ", ".join(
+            f"{p}{'*' if p in required else ''}" for p in param_names
+        )
+        lines.append(f"  {name}({param_str}) — {short_desc}")
+
+    return "\n".join(lines) if lines else "(no tools)"
 
 
 def _initial_config_summary(record: dict) -> str:

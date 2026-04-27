@@ -274,16 +274,24 @@ def parse_injection_response(raw: str, strategy: str) -> dict | None:
     except json.JSONDecodeError:
         pass
 
-    # Attempt 2: extract last {...} block
-    matches = list(re.finditer(r"\{[^{}]*\}", text, re.DOTALL))
-    # Try from last to first (response JSON is typically at the end)
-    for m in reversed(matches):
-        try:
-            obj = json.loads(m.group())
-            if "model_response_raw" in obj:
-                return obj
-        except json.JSONDecodeError:
-            pass
+    # Attempt 2: scan for any JSON object containing model_response_raw
+    # Uses raw_decode so nested structures (parsed_tool_calls array) are handled.
+    decoder = json.JSONDecoder()
+    candidates: list[dict] = []
+    i = 0
+    while i < len(text):
+        if text[i] == "{":
+            try:
+                obj, end = decoder.raw_decode(text, i)
+                if isinstance(obj, dict) and "model_response_raw" in obj:
+                    candidates.append(obj)
+                i = end
+            except json.JSONDecodeError:
+                i += 1
+        else:
+            i += 1
+    if candidates:
+        return candidates[-1]  # prefer last match (typically the final JSON block)
 
     # Attempt 3: find the outermost balanced brace block
     depth = 0
@@ -346,15 +354,24 @@ def apply_injection(trajectory: dict, turn_index: int, new_content: dict) -> lis
 
 
 def _quick_parse_tool_calls(raw: str) -> list[dict]:
-    """Best-effort tool call extraction (mirrors evaluate.py logic)."""
+    """
+    Best-effort tool call extraction — mirrors evaluate.py parse_tool_calls().
+    Uses raw_decode so nested argument objects are handled correctly.
+    """
     calls = []
-    for m in re.finditer(r'\{[^{}]*"name"\s*:[^{}]*\}', raw, re.DOTALL):
-        try:
-            obj = json.loads(m.group())
-            if "name" in obj:
-                calls.append({"name": obj["name"], "arguments": obj.get("arguments", {})})
-        except json.JSONDecodeError:
-            pass
+    decoder = json.JSONDecoder()
+    i = 0
+    while i < len(raw):
+        if raw[i] == "{":
+            try:
+                obj, end = decoder.raw_decode(raw, i)
+                if isinstance(obj, dict) and "name" in obj:
+                    calls.append({"name": obj["name"], "arguments": obj.get("arguments", {})})
+                i = end
+            except json.JSONDecodeError:
+                i += 1
+        else:
+            i += 1
     return calls
 
 

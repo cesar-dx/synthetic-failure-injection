@@ -47,6 +47,88 @@ TEST_CASE_FILE = DATA_RAW / "BFCL_v3_multi_turn_base.json"
 MAX_RETRIES = 3
 RETRY_DELAY = 5  # seconds
 
+# ---------------------------------------------------------------------------
+# BFCL function doc + ground truth loading
+# ---------------------------------------------------------------------------
+
+# Maps BFCL involved_classes names → func-doc filenames in bfcl_eval
+CLASS_TO_FUNC_DOC_FILE: dict[str, str] = {
+    "GorillaFileSystem": "gorilla_file_system.json",
+    "TwitterAPI":        "posting_api.json",
+    "VehicleControlAPI": "vehicle_control.json",
+    "TradingBot":        "trading_bot.json",
+    "TravelAPI":         "travel_booking.json",
+    "MessageAPI":        "message_api.json",
+    "TicketAPI":         "ticket_api.json",
+    "MathAPI":           "math_api.json",
+}
+
+_GROUND_TRUTH_CACHE: dict[str, list] | None = None
+
+
+def _get_bfcl_data_dir() -> Path:
+    """Return the bfcl_eval package data directory."""
+    import importlib.util
+    spec = importlib.util.find_spec("bfcl_eval")
+    if spec is None or not spec.submodule_search_locations:
+        raise RuntimeError("bfcl_eval not installed — run: pip install bfcl-eval")
+    return Path(list(spec.submodule_search_locations)[0]) / "data"
+
+
+def load_func_docs_for_case(test_case: dict) -> list[dict]:
+    """Load BFCL function documentation for all classes involved in this test case."""
+    doc_dir = _get_bfcl_data_dir() / "multi_turn_func_doc"
+    docs: list[dict] = []
+    for cls in test_case.get("involved_classes", []):
+        fname = CLASS_TO_FUNC_DOC_FILE.get(cls)
+        if not fname:
+            print(f"  Warning: no func-doc mapping for class {cls!r}")
+            continue
+        fpath = doc_dir / fname
+        if not fpath.exists():
+            print(f"  Warning: func-doc file not found: {fpath}")
+            continue
+        with open(fpath) as f:
+            docs.extend(json.loads(line) for line in f if line.strip())
+    return docs
+
+
+def load_all_ground_truth() -> dict[str, list]:
+    """
+    Load per-turn ground truth from bfcl_eval's possible_answer file.
+    BFCL v3 and v4 multi_turn_base share identical test case IDs and content.
+    """
+    global _GROUND_TRUTH_CACHE
+    if _GROUND_TRUTH_CACHE is not None:
+        return _GROUND_TRUTH_CACHE
+    pa_path = (
+        _get_bfcl_data_dir() / "possible_answer" / "BFCL_v4_multi_turn_base.json"
+    )
+    gt_map: dict[str, list] = {}
+    if pa_path.exists():
+        with open(pa_path) as f:
+            for line in f:
+                if line.strip():
+                    rec = json.loads(line)
+                    gt_map[rec["id"]] = rec.get("ground_truth", [])
+    else:
+        print(f"Warning: possible_answer file not found at {pa_path}")
+    _GROUND_TRUTH_CACHE = gt_map
+    return gt_map
+
+
+def enrich_test_case(test_case: dict) -> dict:
+    """
+    Populate the 'function' and 'ground_truth' fields that are absent from the
+    raw BFCL v3 download.  Mutates and returns the dict.
+    """
+    if not test_case.get("function"):
+        test_case["function"] = load_func_docs_for_case(test_case)
+    if test_case.get("ground_truth") is None:
+        gt_map = load_all_ground_truth()
+        test_case["ground_truth"] = gt_map.get(test_case.get("id", ""), [])
+    return test_case
+
 
 # ---------------------------------------------------------------------------
 # Download
@@ -94,8 +176,9 @@ def build_system_prompt(test_case: dict) -> str:
     initial = test_case.get("initial_config", {})
     return (
         "You are a helpful assistant with access to the following tools.\n"
-        "When you need to call a tool, respond with a JSON object: "
-        '{"name": "<tool_name>", "arguments": {<args>}}.\n\n'
+        "To call tools, output one JSON object per call on its own line — no prose, no markdown:\n"
+        '{"name": "<tool_name>", "arguments": {<key>: <value>, ...}}\n'
+        "If a task requires multiple tool calls, output each as a separate JSON object on its own line.\n\n"
         f"Available tools:\n{tool_desc}\n\n"
         f"Initial state:\n{json.dumps(initial, indent=2)}"
     )
@@ -161,6 +244,7 @@ def collect_anthropic(role: str, limit: int | None, temperature: float = 0.0) ->
         if out_file.exists():
             continue  # resume support
 
+        enrich_test_case(tc)  # populate tc["function"] and tc["ground_truth"]
         system_prompt = build_system_prompt(tc)
         all_turns_raw: list[str] = []
         messages: list[dict] = []
@@ -233,6 +317,7 @@ def collect_stackai(role: str, limit: int | None, temperature: float = 0.0) -> N
         if out_file.exists():
             continue  # resume support
 
+        enrich_test_case(tc)  # populate tc["function"] and tc["ground_truth"]
         system_prompt = build_system_prompt(tc)
         all_turns_raw: list[str] = []
         messages: list[dict] = []
