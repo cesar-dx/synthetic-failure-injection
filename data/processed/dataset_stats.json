@@ -1,6 +1,10 @@
 {
-  "total": 200,
-  "successes": 200,
-  "organic_failures": 0,
-  "failure_breakdown": {}
+  "total": 228,
+  "successes": 84,
+  "organic_failures": 144,
+  "failure_breakdown": {
+    "format_mismatch": 98,
+    "wrong_tool": 35,
+    "missing_call": 11
+  }
 }

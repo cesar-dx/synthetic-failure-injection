@@ -3,11 +3,11 @@ Download BFCL-V3 multi-turn test cases and run inference.
 
 Provider selection (automatic):
   - If ANTHROPIC_API_KEY is set  → uses the Anthropic SDK directly
-  - Otherwise                    → uses the Stack AI bridge (sonnet_4_6 / haiku_4_5)
+  - Otherwise                    → uses the Stack AI bridge (opus_4_6 / haiku_4_5)
 
 Usage:
     python src/collect.py --download-only          # download test cases only
-    python src/collect.py --role strong             # run strong model (Claude Sonnet)
+    python src/collect.py --role strong             # run strong model (Claude Opus 4.6)
     python src/collect.py --role weak               # run weak model (Claude Haiku)
     python src/collect.py --role strong --limit 5   # dry run
 """
@@ -34,12 +34,12 @@ DATA_RAW = ROOT / "data" / "raw"
 TRAJ_STRONG = ROOT / "data" / "trajectories" / "successful"
 TRAJ_WEAK = ROOT / "data" / "trajectories" / "organic_failures"
 
-ANTHROPIC_STRONG_MODEL = os.getenv("ANTHROPIC_STRONG_MODEL", "claude-sonnet-4-6")
+ANTHROPIC_STRONG_MODEL = os.getenv("ANTHROPIC_STRONG_MODEL", "claude-opus-4-6")
 ANTHROPIC_WEAK_MODEL = os.getenv("ANTHROPIC_WEAK_MODEL", "claude-haiku-4-5-20251001")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 
 # Stack AI model names for each role
-STACKAI_STRONG_MODEL = os.getenv("STACKAI_STRONG_MODEL", "sonnet_4_6")
+STACKAI_STRONG_MODEL = os.getenv("STACKAI_STRONG_MODEL", "opus_4_6")
 STACKAI_WEAK_MODEL = os.getenv("STACKAI_WEAK_MODEL", "haiku_4_5")
 
 TEST_CASE_FILE = DATA_RAW / "BFCL_v3_multi_turn_base.json"

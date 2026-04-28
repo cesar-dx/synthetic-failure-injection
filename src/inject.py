@@ -4,7 +4,7 @@ Stage 2: Error Injection — mutate successful trajectories into synthetic failu
 Three strategies × three models produce 9 injection configurations for comparison:
 
   Strategies: zero_shot, few_shot, cot
-  Models:     gpt_5_4_pro, sonnet_4_6, opus_4_6
+  Models:     opus_4_6
 
 Output layout:
   data/trajectories/synthetic_failures/{model}__{strategy}/{tc_id}.json
@@ -46,7 +46,7 @@ ERROR_TYPES: list[str] = [
     "constraint_violation",
 ]
 
-INJECTION_MODELS:     list[str] = ["gpt_5_4", "sonnet_4_6", "opus_4_6"]
+INJECTION_MODELS:     list[str] = ["opus_4_6"]
 INJECTION_STRATEGIES: list[str] = ["zero_shot", "few_shot", "cot"]
 
 
