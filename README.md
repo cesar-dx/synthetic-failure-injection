@@ -17,8 +17,8 @@ BFCL-V3 test cases
        |
        v
 [Stage 1: Data Collection]
-  - Strong model (Claude Sonnet)  →  successful trajectories
-  - Weak model (Claude Haiku)     →  organic failures (realism baseline)
+  - Strong model (Claude Opus 4.6)  →  successful trajectories
+  - Weak model (Claude Haiku 4.5)   →  organic failures (realism baseline)
        |
        v
 [Stage 2: Error Injection]
@@ -28,7 +28,7 @@ BFCL-V3 test cases
        |
        v
 [Stage 3: Evaluation]
-  - Realism:      Can a judge LLM tell synthetic from genuine failures?
+  - Realism:       Can a judge LLM tell synthetic from genuine failures?
   - Detectability: Can a judge find the modified step and name the error type?
 ```
 
@@ -54,18 +54,28 @@ The **ripple effect** — modifying an intermediate step can cause downstream in
 synthetic_failure_injection/
 ├── src/
 │   ├── collect.py       # Download BFCL-V3 and run model inference
-│   ├── evaluate.py      # Run BFCL evaluator, build canonical dataset
-│   └── schema.py        # Pydantic models + dataset validator
+│   ├── evaluate.py      # Local BFCL evaluation, build canonical dataset
+│   ├── inject.py        # Stage 2: mutate successful trajectories into failures
+│   ├── judge.py         # Stage 3: LLM judge for realism + detectability
+│   ├── schema.py        # Pydantic models + dataset validator
+│   ├── stackai.py       # Stack AI API bridge
+│   └── view.py          # Generate HTML viewer for trajectories
 ├── scripts/
-│   └── build_dataset.sh # End-to-end pipeline script
+│   ├── build_dataset.sh    # Stages 1–2: collect + evaluate
+│   └── run_experiment.sh   # Full pipeline: collect → inject → judge
 ├── data/                # Created at runtime
 │   ├── raw/             # Downloaded BFCL-V3 test cases
 │   ├── trajectories/
-│   │   ├── successful/       # Strong model trajectories
-│   │   └── organic_failures/ # Weak model trajectories
+│   │   ├── successful/            # Strong model trajectories
+│   │   ├── organic_failures/      # Weak model trajectories
+│   │   └── synthetic_failures/    # Injected failure trajectories
+│   │       ├── opus_4_6__zero_shot/
+│   │       ├── opus_4_6__few_shot/
+│   │       └── opus_4_6__cot/
 │   └── processed/
-│       ├── dataset.jsonl      # Canonical output dataset
-│       └── dataset_stats.json # Aggregate counts
+│       ├── dataset.jsonl          # Canonical organic dataset
+│       ├── dataset_stats.json     # Aggregate counts
+│       └── judge_scores.json      # Realism + detectability scores
 └── research_papers/     # Related work (PDFs)
 ```
 
@@ -84,66 +94,64 @@ cp .env.example .env   # fill in credentials
 
 ### Credentials
 
-Create a `.env` file with the following (use whichever provider you have access to):
+All model inference goes through [Stack AI](https://www.stack-ai.com). Optionally, the Anthropic SDK can be used directly for Stage 1 collection.
 
 ```bash
-# Anthropic API (recommended)
-ANTHROPIC_API_KEY=sk-ant-...
+# Stack AI (required for injection + judging)
+STACKAI_TOKEN=your-stackai-bearer-token-here
+STACKAI_RUN_ID=your-run-id-here
 
-# AWS Bedrock (alternative)
-AWS_DEFAULT_REGION=us-east-1
-S3_BUCKET=your-bucket-name          # only needed for batch mode
-BEDROCK_ROLE_ARN=arn:aws:iam::...   # only needed for batch mode
+# Anthropic SDK (optional — used for Stage 1 collection if set)
+ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-For AWS Bedrock, also run `aws configure` and enable model access in the Bedrock console (`us-east-1`) for Claude Sonnet and Llama-3-8B.
+See `.env.example` for the full list of per-model endpoint IDs.
 
 ---
 
 ## Running the Pipeline
 
-### Full run
+### Full experiment (collect → inject → judge)
 
 ```bash
-./scripts/build_dataset.sh
+./scripts/run_experiment.sh
 ```
 
 ### Dry run (first 10 test cases — use this to verify setup)
 
 ```bash
-./scripts/build_dataset.sh --dry-run
+./scripts/run_experiment.sh --dry-run
 ```
 
 ### Individual steps
 
 ```bash
-# 1. Download BFCL-V3 test cases (~800 multi-turn cases)
+# 1. Download BFCL-V3 test cases
 python src/collect.py --download-only
 
 # 2. Run strong model (successful trajectories)
-python src/collect.py --role strong --provider anthropic
-python src/collect.py --role strong --provider anthropic --limit 10  # dry run
+python src/collect.py --role strong
+python src/collect.py --role strong --limit 10   # dry run
 
 # 3. Run weak model (organic failures)
-python src/collect.py --role weak --provider anthropic
+python src/collect.py --role weak
 
 # 4. Evaluate trajectories + build canonical dataset
 python src/evaluate.py
 
-# 5. Validate output schema
+# 5. Inject synthetic failures (all 3 strategies)
+python src/inject.py --strategy all --model opus_4_6
+python src/inject.py --strategy cot --model opus_4_6 --limit 10   # dry run
+
+# 6. Judge realism + detectability
+python src/judge.py
+python src/judge.py --limit 50   # stop after 50 trajectories
+
+# 7. Validate output schema
 python src/schema.py --validate data/processed/dataset.jsonl
-```
 
-#### Bedrock alternatives
-
-```bash
-# On-demand inference
-python src/collect.py --role strong                    # uses Bedrock by default
-python src/collect.py --role strong --limit 10         # dry run
-
-# Batch inference (requires S3_BUCKET + BEDROCK_ROLE_ARN)
-python src/collect.py --role strong --batch
-python src/collect.py --role strong --batch --limit 10
+# 8. View trajectories in browser
+python src/view.py
 ```
 
 ---
@@ -152,13 +160,13 @@ python src/collect.py --role strong --batch --limit 10
 
 ### `data/processed/dataset.jsonl`
 
-One JSON record per line. Schema enforced by Pydantic models in `src/schema.py`.
+One JSON record per line (organic data only — successful and organic failure trajectories). Schema enforced by Pydantic models in `src/schema.py`.
 
 ```jsonc
 {
   "id": "multi_turn_base_0",
   "source": "strong_model",          // or "weak_model"
-  "model": "claude-sonnet-4-5-...",
+  "model": "claude-opus-4-6",
   "label": "success",                // or "failure"
   "error_type": null,                // null for success; error type string for failure
   "turns": [
@@ -175,21 +183,31 @@ One JSON record per line. Schema enforced by Pydantic models in `src/schema.py`.
   "initial_config": {...},
   "metadata": {
     "bfcl_category": "multi_turn_base",
-    "collection_timestamp": "2025-...",
+    "collection_timestamp": "2026-...",
     "temperature": 0.0,
     "bfcl_eval_output": {...}
   }
 }
 ```
 
-### `data/processed/dataset_stats.json`
+### `data/processed/judge_scores.json`
+
+Realism and detectability scores for all judged trajectories.
+
+### Synthetic trajectory files
+
+Each file in `data/trajectories/synthetic_failures/{model}__{strategy}/` contains the mutated trajectory plus metadata:
 
 ```jsonc
 {
-  "total": 800,
-  "successes": 600,
-  "organic_failures": 200,
-  "failure_breakdown": {"state_inconsistent": 80, ...}
+  "tc_id": "multi_turn_base_0",
+  "injection_model": "opus_4_6",
+  "injection_strategy": "cot",
+  "injected_turn_index": 2,
+  "injected_error_type": "wrong_parameter_value",
+  "injection_timestamp": "2026-...",
+  "turns": [...],
+  "original_turn": {...}   // preserved for diff/analysis
 }
 ```
 
@@ -197,13 +215,14 @@ One JSON record per line. Schema enforced by Pydantic models in `src/schema.py`.
 
 ## Models
 
-| Role | Anthropic API | AWS Bedrock |
-|---|---|---|
-| Strong (success generator) | `claude-sonnet-4-5-20250929` | `us.anthropic.claude-sonnet-4-5-20250929-v1:0` |
-| Weak (failure generator) | `claude-haiku-4-5-20251001` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` |
-| Judge | GPT-4o / Claude Sonnet | — |
+| Role | Model |
+|---|---|
+| Strong (success generator) | Claude Opus 4.6 (`opus_4_6` via Stack AI) |
+| Weak (failure generator) | Claude Haiku 4.5 (`haiku_4_5` via Stack AI) |
+| Injector | Claude Opus 4.6 (`opus_4_6` via Stack AI) |
+| Judge | GPT-4o Pro (`gpt_5_4_pro` via Stack AI) |
 
-Override model IDs via environment variables: `STRONG_MODEL_ID`, `WEAK_MODEL_ID`, `ANTHROPIC_STRONG_MODEL`, `ANTHROPIC_WEAK_MODEL`.
+Override model defaults via environment variables — see `.env.example`.
 
 ---
 

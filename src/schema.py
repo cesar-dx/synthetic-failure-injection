@@ -49,7 +49,7 @@ class Turn(BaseModel):
     model_response_raw: str
     parsed_tool_calls: list[ToolCall]
     execution_result: dict[str, Any] | None
-    ground_truth: list[dict[str, Any]]
+    ground_truth: list[str | dict[str, Any]]
 
 
 class TrajectoryMetadata(BaseModel):
@@ -111,18 +111,18 @@ def load_dataset(path: str) -> list[Trajectory]:
 def validate_dataset(path: str) -> None:
     records = load_dataset(path)
 
-    ids = [r.id for r in records]
-    success_ids = {r.id for r in records if r.label == "success"}
-    failure_ids = {r.id for r in records if r.label == "failure"}
-    overlap = success_ids & failure_ids
-    if overlap:
-        print(f"ERROR: {len(overlap)} IDs appear as both success and failure: {list(overlap)[:5]}")
-        sys.exit(1)
-
-    if len(ids) != len(set(ids)):
-        seen: set[str] = set()
-        dupes = [i for i in ids if i in seen or seen.add(i)]  # type: ignore[func-returns-value]
-        print(f"ERROR: duplicate IDs found: {dupes[:5]}")
+    # The same BFCL test case ID can appear as both a success (strong model) and
+    # a failure (weak model) — uniqueness is enforced on (id, source) pairs.
+    seen_keys: set[tuple] = set()
+    dupes: list[tuple] = []
+    for r in records:
+        key = (r.id, r.source)
+        if key in seen_keys:
+            dupes.append(key)
+        else:
+            seen_keys.add(key)
+    if dupes:
+        print(f"ERROR: duplicate (id, source) pairs found: {dupes[:5]}")
         sys.exit(1)
 
     error_types_seen = {r.error_type for r in records if r.label == "failure"}
